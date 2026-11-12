@@ -7,7 +7,9 @@
 
 1. **不改 UniMate**。它是只读依赖，用 commit 锁定（见 `unimate_version.txt`）。
    真需要改模型或采样逻辑，去 fork，另开补丁，不要动这里的依赖。
-2. **权重、产物、数据集都不入库**。`models/`、`outputs/`、`dataset/` 都在 `.gitignore` 里。
+2. **权重、产物、数据集都不入库**。`assets/`、`models/`、`outputs/`、`dataset/` 都在 `.gitignore` 里。
+   素材与受许可模型(SMPL-X / MANO / Mixamo 角色 / 拍摄视频)一律放 `assets/`；
+   引用库 `Motion2MixamoRig/assets` 是指向它的 junction，两边读同一份。
    它们体积大，下载方式见本文第 2、3 节。
 3. **临时文件进 `tmp/`，删文件进 `.trash/`，同名不覆盖（加 `_v2`）**；版本号遵循
    `Agent工作纪律.md` 第 6 条：x.y 由人定，z（大功能）和 w（小改动）由 agent 维护，
@@ -24,6 +26,7 @@ AIGenAnimPrj/
 │   └── unimate/       UniMate 抽卡与库片段接入（scripts/ 入口 + tools/ 实现）
 ├── Motion2MixamoRig/  动补重定向（独立模块，保持原位）
 ├── scripts/  tools/   兼容层：老命令仍可用，只转发到新位置并打印弃用提示
+├── assets/            ★ 素材与受许可模型(video/image/mixamo/body_models)，不入库（2026-11-12 定）
 ├── models/            ★ 权重，不入库          （本文第 2 节）
 ├── outputs/           ★ rig / samples / actions，不入库（本文第 4 节）
 ├── dataset/           ★ UniML3D 数据集，不入库，可选（本文第 3 节）

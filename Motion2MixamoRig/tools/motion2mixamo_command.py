@@ -80,6 +80,24 @@ def _report_focal_state(video_path: str) -> None:
         "可用 --focal-pixels / --distance,或写进 Motion2MixamoRig/config.env。")
 
 
+def ensure_ssl_certificates() -> None:
+    """让 urllib 找得到 CA 包。
+
+    Windows 上 python 自带的 ssl 常常没有系统根证书,引用库首次跑 --detect-hands
+    下载 HaMeR 权重时会报 CERTIFICATE_VERIFY_FAILED。这里把 SSL_CERT_FILE
+    指到 certifi 的包(没装 certifi 就什么都不做,不改变原有行为)。
+    """
+    if os.environ.get("SSL_CERT_FILE"):
+        return
+    try:
+        import certifi
+    except ImportError:
+        return
+    os.environ["SSL_CERT_FILE"] = certifi.where()
+    os.environ.setdefault("REQUESTS_CA_BUNDLE", certifi.where())
+    LOGGER.debug("SSL_CERT_FILE -> %s", os.environ["SSL_CERT_FILE"])
+
+
 def install_focal_injection() -> None:
     """给 gvhmr.recover 套一层,把焦距补进去。重复调用是幂等的。
 
@@ -147,6 +165,7 @@ def consume_scale_arguments(arguments: list[str]) -> list[str]:
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="[%(name)s] %(message)s", stream=sys.stdout)
     sys.argv = [sys.argv[0]] + consume_scale_arguments(sys.argv[1:])
+    ensure_ssl_certificates()
     install_focal_injection()
     from motion2mixamorig.cli import main as m2mr_main
 

@@ -148,14 +148,34 @@ def ffmpeg_executable() -> str:
         "在 config.env 里设 MOTION2MIXAMO_FFMPEG=<绝对路径>,或把 ffmpeg 的 bin 加进 PATH。")
 
 
+def assets_home() -> pathlib.Path:
+    """素材与受许可模型的根目录:一律在主工程 assets/(不入库)。
+
+    引用库里的 assets/ 是指向这里的 junction,所以库那边读到的也是同一份。
+    """
+    configured = os.environ.get("MOTION2MIXAMO_ASSETS_HOME", "").strip()
+    if configured:
+        candidate = pathlib.Path(configured).expanduser()
+        return candidate if candidate.is_absolute() else (PROJECT_ROOT / candidate)
+    return PROJECT_ROOT / "assets"
+
+
 def assets_video() -> pathlib.Path:
-    """素材视频目录(只读输入)。"""
-    return _configurable_path("MOTION2MIXAMO_ASSETS_VIDEO", "assets/video")
+    """素材视频目录(只读输入),默认 <assets>/video。"""
+    configured = os.environ.get("MOTION2MIXAMO_ASSETS_VIDEO", "").strip()
+    if configured:
+        candidate = pathlib.Path(configured).expanduser()
+        return candidate if candidate.is_absolute() else (assets_home() / candidate)
+    return assets_home() / "video"
 
 
 def default_rig() -> pathlib.Path:
-    """默认角色 FBX。"""
-    return _configurable_path("MOTION2MIXAMO_DEFAULT_RIG", "assets/mixamo/X_Bot.fbx")
+    """默认角色 FBX,默认 <assets>/mixamo/X_Bot.fbx。"""
+    configured = os.environ.get("MOTION2MIXAMO_DEFAULT_RIG", "").strip()
+    if configured:
+        candidate = pathlib.Path(configured).expanduser()
+        return candidate if candidate.is_absolute() else (assets_home() / candidate)
+    return assets_home() / "mixamo" / "X_Bot.fbx"
 
 
 def video_cap_output_root() -> pathlib.Path:
@@ -226,6 +246,7 @@ def describe() -> dict[str, str]:
     return {
         "reference_repository": str(motion2mixamo_home()),
         "python": venv_python(),
+        "assets_home": str(assets_home()),
         "assets_video": str(assets_video()),
         "default_rig": str(default_rig()),
         "output_root": str(video_cap_output_root()),

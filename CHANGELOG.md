@@ -3,6 +3,28 @@
 版本号规则（见 Agent工作纪律.md 第 6 条）：
 x 世代版本（人手）、y 大版本（人手）、z 大功能（agent 可动）、w 小改动（agent 可动）。
 
+## 1.0.6.5
+
+新规则:素材与受许可模型统一放 `AIGenAnimPrj/assets/`,**不入库**(用户 2026-11-12 定)。
+
+- `.gitignore` 增 `assets/`;AGENTS §0/§1 写明这条边界与目录用途
+  (`video/ image/ mixamo/ body_models/{smplx,mano}/`)。
+- 引用库 `Motion2MixamoRig/assets` 改为指向它的 **目录 junction**,库代码一行没改,
+  两边读到同一份文件;原有的 SMPL-X、视频、Mixamo 角色已迁入。
+- `motion2mixamo_config.py` 新增 `assets_home()`(默认 `<工程>/assets`),
+  `assets_video` / `default_rig` 改为相对它解析;自检输出带 `assets_home`。
+- 新增 `tools/fetch_hamer_weights.py`:可续传下载 HaMeR 官包(6 GB)并只解出
+  `hamer.ckpt` 与 `mano_mean_params.npz`。引用库自带的下载**无进度、无超时、不设 CA**,
+  网络差时表现为"卡在 Preprocess done 之后不动"。
+- `motion2mixamo_command.py` 启动时把 `SSL_CERT_FILE` 指到 certifi(若有),
+  修掉 Windows 上 `CERTIFICATE_VERIFY_FAILED` 导致权重下载失败。
+- 文档:`docs/动补操作手册.md` 补 assets 规则、`MOTION2MIXAMO_ASSETS_HOME`,
+  以及两条排错(证书失败、手指像素不足)。
+
+验证:配置自检 `assets_home=…\AIGenAnimPrj\assets`、`assets_video=…\assets\video`;
+`doctor --detect-hands` 全部 [ok](含 `MANO hand model`);MANO pkl→npz 转换成功(778 顶点)。
+HaMeR 权重 6 GB 正在下载(官方源约 0.4 MB/s,脚本可续传)。
+
 ## 1.0.6.4 —— 第一版封版
 
 **这一版作为第一版封版**(details 见 `docs/第一版封版说明.md`)。

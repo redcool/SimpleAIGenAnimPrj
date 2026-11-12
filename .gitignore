@@ -14,3 +14,7 @@ models/
 outputs/
 dataset/
 *.npy
+
+# 素材与受许可限制的模型（视频、Mixamo 角色、SMPL-X / MANO）：
+# 一律放 assets/，不入库（2026-11-12 用户定）
+assets/
