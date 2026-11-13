@@ -137,7 +137,15 @@ def inject_default_output_directory(arguments: list[str]) -> list[str]:
     """
     if "run" not in arguments and not any(item.startswith("--video") or item == "--image" for item in arguments):
         return arguments
-    if any(item == "--output-dir" or item.startswith("--output-dir=") for item in arguments):
+    explicit = None
+    for index, token in enumerate(arguments):
+        if token == "--output-dir" and index + 1 < len(arguments):
+            explicit = arguments[index + 1]
+        elif token.startswith("--output-dir="):
+            explicit = token.split("=", 1)[1]
+    if explicit is not None:
+        # 规则:每次运行都要把输出路径打印一次,便于用户直接去取
+        LOGGER.info("输出目录 %s", explicit)
         return arguments
     source = ""
     for index, token in enumerate(arguments):

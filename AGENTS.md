@@ -399,7 +399,11 @@ bash pipelines/unimate/scripts/unimate-loop.sh --samples outputs/samples/<资产
 哪些动作该从库补、优先级怎么排，见 `docs/待补动作清单.md`。
 
 动作目录：**`outputs/actions/<动作>/` 是交付物**（每个含 `action.json`），
-`outputs/samples/` 只是采样中间产物。
+`outputs/samples/` 只是采样中间产物。动补交付落 `outputs/video_cap/<cap_*>/ `。
+
+**输出必须报路（2026-11-13 定）**：每一次运行都要把最终输出路径打印一次，
+用户据此直接去取；动补入口对"显式给的"和"兜底生成的"都会打印 `输出目录 …`。
+新写的工具照此办理——跑完不报路，等于让用户去猜。
 
 **循环动作一律出两版**（用户 2026-11-04 定）：`anim/` 是程序处理过的循环版，
 `full/` 是**未处理的完整序列**（Tiger/Horse 的 walk/run 是 160 帧 3 段串接）
