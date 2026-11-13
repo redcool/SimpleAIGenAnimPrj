@@ -3,6 +3,25 @@
 版本号规则（见 Agent工作纪律.md 第 6 条）：
 x 世代版本（人手）、y 大版本（人手）、z 大功能（agent 可动）、w 小改动（agent 可动）。
 
+## 1.0.6.6
+
+把"用户只操作 `AIGenAnimPrj`"这条规则补成完整的闭环:入口与输出也收进工程。
+
+- `motion2mixamo_command.py`:`run` 没给 `--output-dir` 时**自动兜底**到
+  `AIGenAnimPrj/outputs/video_cap/<素材名>_<时间>`,并打印实际路径。
+  此前会落到引用库的 `outputs/`,不符合"交付只进工程 outputs"的约定。
+- `assets/weights` 纳入统一资产:`<引用库>/weights` 改为指向它的 junction
+  (GvHMR 155MB / HaMeR 2.5GB / ViTPose 2.4GB / YOLO 137MB,合计 7.9GB),
+  库代码未改,`doctor` 与权重读取实测正常。
+- 引用库里遗留的 8 个旧 run 目录(179MB,`outputs/`)已移入 `.trash/`,
+  库的 `outputs/` 现在是空目录。
+- 文档:AGENTS §0/§1 与动补手册写明"素材/模型/权重全在 `assets/`(junction),
+  交付只在 `outputs/`",并补上输出兜底的行为说明。
+
+验证:`inject_default_output_directory` 四种入参(带/不带 output-dir、image、doctor)
+行为正确;`doctor --detect-hands` 全 [ok];`HAMER_CKPT` 通过 junction 可读(2564 MB);
+`tests/smoke.py` 79 通过 / 0 失败。
+
 ## 1.0.6.5
 
 新规则:素材与受许可模型统一放 `AIGenAnimPrj/assets/`,**不入库**(用户 2026-11-12 定)。

@@ -8,8 +8,11 @@
 1. **不改 UniMate**。它是只读依赖，用 commit 锁定（见 `unimate_version.txt`）。
    真需要改模型或采样逻辑，去 fork，另开补丁，不要动这里的依赖。
 2. **权重、产物、数据集都不入库**。`assets/`、`models/`、`outputs/`、`dataset/` 都在 `.gitignore` 里。
-   素材与受许可模型(SMPL-X / MANO / Mixamo 角色 / 拍摄视频)一律放 `assets/`；
-   引用库 `Motion2MixamoRig/assets` 是指向它的 junction，两边读同一份。
+   素材、受许可模型(SMPL-X / MANO / Mixamo 角色 / 拍摄视频)与推理权重一律放 `assets/`；
+   引用库的 `assets/`、`weights/` 都是指向它的 **junction**(同一份文件,不是拷贝),
+   所以**用户只需要操作 `AIGenAnimPrj/assets`**。
+   交付物只写 `AIGenAnimPrj/outputs/`；动补入口没给 `--output-dir` 时会自动兜底到
+   `outputs/video_cap/<名字>_<时间>`,不会写进引用库。
    它们体积大，下载方式见本文第 2、3 节。
 3. **临时文件进 `tmp/`，删文件进 `.trash/`，同名不覆盖（加 `_v2`）**；版本号遵循
    `Agent工作纪律.md` 第 6 条：x.y 由人定，z（大功能）和 w（小改动）由 agent 维护，

@@ -20,6 +20,7 @@
 """
 from __future__ import annotations
 
+import datetime
 import logging
 import os
 import sys
@@ -128,6 +129,30 @@ def install_focal_injection() -> None:
     gvhmr.recover = recover_with_focal
 
 
+def inject_default_output_directory(arguments: list[str]) -> list[str]:
+    """没给 --output-dir 时,默认落到主工程 outputs/video_cap/<名字>_<时间>。
+
+    引用库默认写在 <引用库>/outputs/ —— 那是别人的目录,不符合本项目
+    "交付一律落 AIGenAnimPrj/outputs" 的约定,所以在这里兜底。
+    """
+    if "run" not in arguments and not any(item.startswith("--video") or item == "--image" for item in arguments):
+        return arguments
+    if any(item == "--output-dir" or item.startswith("--output-dir=") for item in arguments):
+        return arguments
+    source = ""
+    for index, token in enumerate(arguments):
+        for flag in ("--video", "--image"):
+            if token == flag and index + 1 < len(arguments):
+                source = arguments[index + 1]
+            elif token.startswith(flag + "="):
+                source = token.split("=", 1)[1]
+    stem = Path(source).stem if source else "capture"
+    stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    target = config.video_cap_output_root() / ("%s_%s" % (stem, stamp))
+    LOGGER.info("未指定 --output-dir,输出落到 %s", target)
+    return arguments + ["--output-dir", str(target)]
+
+
 SCALE_ARGUMENTS = {
     "--distance": "MOTION2MIXAMO_DISTANCE_METRES",
     "--person-height": "MOTION2MIXAMO_PERSON_HEIGHT_METRES",
@@ -164,7 +189,8 @@ def consume_scale_arguments(arguments: list[str]) -> list[str]:
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="[%(name)s] %(message)s", stream=sys.stdout)
-    sys.argv = [sys.argv[0]] + consume_scale_arguments(sys.argv[1:])
+    sys.argv = [sys.argv[0]] + inject_default_output_directory(
+        consume_scale_arguments(sys.argv[1:]))
     ensure_ssl_certificates()
     install_focal_injection()
     from motion2mixamorig.cli import main as m2mr_main
