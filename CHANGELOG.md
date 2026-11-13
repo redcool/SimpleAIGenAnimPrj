@@ -3,6 +3,23 @@
 版本号规则（见 Agent工作纪律.md 第 6 条）：
 x 世代版本（人手）、y 大版本（人手）、z 大功能（agent 可动）、w 小改动（agent 可动）。
 
+## 1.0.6.9
+
+引用库改为自己的 fork(用户 2026-11-13 提供 redcool/Motion2MixamoRig),并在库里修了腿抖根因。
+
+- 本地 Motion2MixamoRig:origin -> fork,upstream -> 原作者(两者原来同点 f05a718)。
+  改动放在分支 fix/foot-lock-ik-smooth,尚未推送。
+- 根因:脚锁两骨 IK 拿 FK 的髋/膝/踝/球位置当输入,这些位置带抽取噪声;接触目标虽然被钉住
+  (脚不滑),但每帧解出的股/胫摆动仍在追噪声。实测腿部 0.53°/帧²、躯干 0.07°,
+  关掉脚锁降到 0.30 —— 一半抖动是 IK 放大的。
+- 修复:对 IK 输入做零相位高斯低通(每侧 hip/knee/ankle/ball),钉住的接触目标取自同一条平滑
+  轨迹(段均值不变,脚仍锁住)。新增 --foot-lock-smooth SECONDS(默认 0.05,0 关闭)。
+- 组合效果(366 帧片子):原始 0.526 -> 骨架 σ1.5 + IK 0.05 = 0.191°/帧²(-64%);
+  脚锁统计基本不变(修正 7.0->6.9cm,髋位移帧数 28->27)。
+- 交付:outputs/video_cap/cap_test1_fingers_best/(Ground+FBX+action.json),
+  对照视频 compare_original_vs_best.mp4 与 compare_skeleton_vs_best.mp4。
+- 手册补库内修复与组合数据。
+
 ## 1.0.6.8
 
 解决"腿抖":新增 `smooth_skeleton.py`,并查清抖动来源。
