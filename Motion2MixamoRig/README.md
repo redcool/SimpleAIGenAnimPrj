@@ -15,6 +15,7 @@ Motion2MixamoRig/
 │   ├── run_batch_captures.py         批量跑素材 + 质检判定(PASS/WARN/FAIL)
 │   ├── fuse_camera_views.py          双机位轨迹融合 + 分歧报告
 │   ├── camera_distance.py            距离 ↔ 焦距换算(量像素身高)
+│   ├── smooth_skeleton.py            骨架时间低通(消腿抖,手指不动)
 │   ├── plot_trajectory_compare.py    两次 run 的位移/高度对比图
 │   ├── make_comparison_video.py      两次 run 的角色预览并排成对比 mp4
 │   └── blender/
