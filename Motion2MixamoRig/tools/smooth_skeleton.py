@@ -48,12 +48,18 @@ def smooth_series(values: np.ndarray, sigma: float) -> np.ndarray:
 def main() -> int:
     parser = argparse.ArgumentParser(description="动补骨架时间低通")
     parser.add_argument("source", help="run 目录或 skeleton_motion.npz")
-    parser.add_argument("--sigma", type=float, default=DEFAULT_SIGMA_FRAMES,
-                        help="高斯 sigma(帧),默认 2.0;越大越稳但会丢掉快速动作")
+    parser.add_argument("--sigma", type=float, default=None,
+                        help="高斯 sigma(帧);缺省读 config 的 MOTION2MIXAMO_SMOOTH_SIGMA(默认 1.5)")
     parser.add_argument("--out", default=None, help="输出 npz 路径")
     arguments = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="[%(name)s] %(message)s", stream=sys.stdout)
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import motion2mixamo_config as config
+
+    sigma = float(arguments.sigma) if arguments.sigma is not None else config.smooth_sigma_frames()
+    LOGGER.info("平滑参数 sigma=%.2f 帧(来自 %s)", sigma,
+                "命令行" if arguments.sigma is not None else "config")
     source = Path(arguments.source)
     npz_path = source / "skeleton_motion.npz" if source.is_dir() else source
     if not npz_path.is_file():
@@ -66,11 +72,11 @@ def main() -> int:
     root = np.asarray(contents["root_translation"], dtype=np.float64)
 
     before = np.median(np.linalg.norm(np.diff(joints, n=2, axis=0), axis=-1)) * 1000
-    contents["joints_3d"] = smooth_series(joints, arguments.sigma).astype(np.float32)
-    contents["root_translation"] = smooth_series(root, arguments.sigma).astype(np.float32)
+    contents["joints_3d"] = smooth_series(joints, sigma).astype(np.float32)
+    contents["root_translation"] = smooth_series(root, sigma).astype(np.float32)
     after = np.median(np.linalg.norm(np.diff(contents["joints_3d"].astype(np.float64), n=2, axis=0), axis=-1)) * 1000
 
-    LOGGER.info("关节二阶差分中位:%.2f -> %.2f mm/帧²(sigma=%.2f)", before, after, arguments.sigma)
+    LOGGER.info("关节二阶差分中位:%.2f -> %.2f mm/帧²(sigma=%.2f)", before, after, sigma)
     LOGGER.info("手指姿态保持不变(hand_pose %s)", contents.get("hand_pose", np.zeros(1)).shape)
 
     output = Path(arguments.out) if arguments.out else npz_path.with_name("skeleton_motion_smoothed.npz")

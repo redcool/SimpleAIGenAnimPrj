@@ -129,6 +129,21 @@ def install_focal_injection() -> None:
     gvhmr.recover = recover_with_focal
 
 
+def inject_smoothing_defaults(arguments: list[str]) -> list[str]:
+    """把 config.env 里的平滑默认值补成显式参数,用户仍可用命令行覆盖。
+
+    只处理 run:--foot-lock-smooth(脚锁 IK 低通)。骨架预平滑是独立一步
+    (smooth_skeleton.py),它的 sigma 也从配置读,不在这里偷偷改流程。
+    """
+    if "run" not in arguments:
+        return arguments
+    if any(item == "--no-foot-lock" for item in arguments):
+        return arguments
+    if not any(item == "--foot-lock-smooth" or item.startswith("--foot-lock-smooth=") for item in arguments):
+        arguments = arguments + ["--foot-lock-smooth", str(config.foot_lock_smooth_seconds())]
+    return arguments
+
+
 def inject_default_output_directory(arguments: list[str]) -> list[str]:
     """没给 --output-dir 时,默认落到主工程 outputs/video_cap/<名字>_<时间>。
 
@@ -198,7 +213,7 @@ def consume_scale_arguments(arguments: list[str]) -> list[str]:
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="[%(name)s] %(message)s", stream=sys.stdout)
     sys.argv = [sys.argv[0]] + inject_default_output_directory(
-        consume_scale_arguments(sys.argv[1:]))
+        inject_smoothing_defaults(consume_scale_arguments(sys.argv[1:])))
     ensure_ssl_certificates()
     install_focal_injection()
     from motion2mixamorig.cli import main as m2mr_main

@@ -241,6 +241,26 @@ def _optional_tool_name(resolver) -> str:
         return "缺失(%s)" % str(error).splitlines()[0]
 
 
+def smooth_sigma_frames() -> float:
+    """骨架时间低通的 sigma(帧),smooth_skeleton.py 的默认值。0 = 不平滑。"""
+    text = os.environ.get("MOTION2MIXAMO_SMOOTH_SIGMA", "").strip() or "1.5"
+    try:
+        return float(text)
+    except ValueError:
+        LOGGER.warning("MOTION2MIXAMO_SMOOTH_SIGMA 不是数字(%s),用 1.5", text)
+        return 1.5
+
+
+def foot_lock_smooth_seconds() -> float:
+    """脚锁 IK 输入低通的时间常数(秒),作为 --foot-lock-smooth 的默认值。"""
+    text = os.environ.get("MOTION2MIXAMO_FOOT_LOCK_SMOOTH", "").strip() or "0.05"
+    try:
+        return float(text)
+    except ValueError:
+        LOGGER.warning("MOTION2MIXAMO_FOOT_LOCK_SMOOTH 不是数字(%s),用 0.05", text)
+        return 0.05
+
+
 def describe() -> dict[str, str]:
     """把当前解析结果整理成一行键值,便于启动时自检。"""
     return {
@@ -254,6 +274,8 @@ def describe() -> dict[str, str]:
         "focal_pixels": str(default_focal_pixels()),
         "ffmpeg": _optional_tool_name(ffmpeg_executable),
         "ffprobe": _optional_tool_name(ffprobe_executable),
+        "smooth_sigma_frames": str(smooth_sigma_frames()),
+        "foot_lock_smooth_seconds": str(foot_lock_smooth_seconds()),
         "distance_metres": str(distance_metres()),
         "person_height_metres": str(person_height_metres()),
     }

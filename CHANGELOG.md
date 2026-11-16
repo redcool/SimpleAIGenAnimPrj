@@ -3,6 +3,19 @@
 版本号规则（见 Agent工作纪律.md 第 6 条）：
 x 世代版本（人手）、y 大版本（人手）、z 大功能（agent 可动）、w 小改动（agent 可动）。
 
+## 1.0.7.0
+
+把平滑的两个默认值收进配置,并把 fork 的修复推到远端。
+
+- 推送:`redcool/Motion2MixamoRig` 新增分支 `fix/foot-lock-ik-smooth`(提交 3bd3452),
+  main 未动;GitHub 给出 PR 链接,是否合回 main 由你定。
+- 配置新增 `MOTION2MIXAMO_SMOOTH_SIGMA=1.5`(骨架低通 sigma,帧)与
+  `MOTION2MIXAMO_FOOT_LOCK_SMOOTH=0.05`(脚锁 IK 低通,秒)。
+- 入口:`run` 未显式给 `--foot-lock-smooth` 时按配置自动补上(给了就尊重命令行);
+  `--no-foot-lock` 时不注入,避免无意义参数。
+- `smooth_skeleton.py`:`--sigma` 缺省改读配置(仍是独立一步,不在入口里偷偷改流程)。
+- 端到端核对:不传任何平滑参数跑出来的结果与手写 0.05 完全一致(腿部抖动均 0.191°/帧²)。
+
 ## 1.0.6.9
 
 引用库改为自己的 fork(用户 2026-11-13 提供 redcool/Motion2MixamoRig),并在库里修了腿抖根因。
