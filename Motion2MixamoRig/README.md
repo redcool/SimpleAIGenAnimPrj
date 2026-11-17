@@ -1,7 +1,8 @@
 # Motion2MixamoRig 专属目录
 
-本目录是 **AIGenAnimPrj 里 m2mr 产线的全部落点**。上层引用库
-`H:\aiworks\motionPrj\Motion2MixamoRig` 保持**只读**,任何改进都在这里做。
+本目录是 **AIGenAnimPrj 里 m2mr 产线的全部落点**。实际运行的是 fork
+`H:\aiworks\motionPrj\Motion2MixamoRig_fork`(main = 上游镜像、fix/* = 我们的补丁);
+自研功能全在本目录 `tools/`,不进 fork。
 
 > 命令与参数的完整清单见 [`docs/动补操作手册.md`](../docs/动补操作手册.md)(配置项、命令配方、参数总表、排错)。
 
