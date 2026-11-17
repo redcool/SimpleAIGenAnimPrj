@@ -3,6 +3,25 @@
 版本号规则（见 Agent工作纪律.md 第 6 条）：
 x 世代版本（人手）、y 大版本（人手）、z 大功能（agent 可动）、w 小改动（agent 可动）。
 
+## 1.0.7.1
+
+按用户规则把动补拆成**两个仓库**:原作者仓库保持纯净,fork 承载全部改动。
+
+- 原库 `Motion2MixamoRig` 回到 `main`(f05a718),删掉本地分支,移除 `assets` / `weights` 的 junction,
+  恢复被跟踪的占位文件 → `git status` 干净、`origin` 只指原作者,**随时可 `git pull` 同步**。
+- 新建 `Motion2MixamoRig_fork`(克隆 fork 的 `fix/foot-lock-ik-smooth` 分支),
+  里面 `assets/{video,image,mixamo,body_models}` 与 `weights/{hamer,gvhmr,hmr2,vitpose,yolo,.cache}`
+  全部 junction 到 `AIGenAnimPrj/assets`(素材仍只有一份)。加了 `upstream` remote 便于同步。
+- 共享 venv 的 editable 安装**改指向 fork**(PEP660 finder 会压过 PYTHONPATH,只能重装):
+  `import motion2mixamorig` → `Motion2MixamoRig_fork\motion2mixamorig\__init__.py`。
+- 配置:`MOTION2MIXAMO_HOME` = fork,新增 `MOTION2MIXAMO_UPSTREAM_HOME` = 原作者仓库;
+  自检会同时打印两者。
+- AGENTS 与动补手册写明两仓分工、**不给原作者提 PR**、同步上游的三步命令。
+
+验证:原库 `git status` 干净且 `## main...origin/main`;fork `doctor --detect-hands` 全 [ok];
+复用骨架跑一条 no-preview 正常(脚锁 6.9cm / 髋位移 27 帧 = 平滑生效);
+`import` 解析到 fork 路径。
+
 ## 1.0.7.0
 
 把平滑的两个默认值收进配置,并把 fork 的修复推到远端。

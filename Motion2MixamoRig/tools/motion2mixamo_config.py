@@ -80,6 +80,15 @@ def motion2mixamo_home() -> pathlib.Path:
         "  3. 把当前工作目录切到引用库根目录(或其子目录)后再运行")
 
 
+def upstream_home() -> pathlib.Path | None:
+    """原作者的仓库(只读、保持纯净),用于以后同步上游。没配就返回 None。"""
+    configured = os.environ.get("MOTION2MIXAMO_UPSTREAM_HOME", "").strip()
+    if not configured:
+        return None
+    candidate = pathlib.Path(configured).expanduser()
+    return candidate if candidate.is_absolute() else (PROJECT_ROOT / candidate)
+
+
 def ensure_reference_package_importable() -> pathlib.Path:
     """把引用库放进 sys.path,返回它的根目录。重复调用是幂等的。"""
     home = motion2mixamo_home()
@@ -265,6 +274,7 @@ def describe() -> dict[str, str]:
     """把当前解析结果整理成一行键值,便于启动时自检。"""
     return {
         "reference_repository": str(motion2mixamo_home()),
+        "upstream_repository": str(upstream_home()) if upstream_home() else "(未配置)",
         "python": venv_python(),
         "assets_home": str(assets_home()),
         "assets_video": str(assets_video()),

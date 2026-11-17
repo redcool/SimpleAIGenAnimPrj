@@ -9,8 +9,8 @@
    真需要改模型或采样逻辑，去 fork，另开补丁，不要动这里的依赖。
 2. **权重、产物、数据集都不入库**。`assets/`、`models/`、`outputs/`、`dataset/` 都在 `.gitignore` 里。
    素材、受许可模型(SMPL-X / MANO / Mixamo 角色 / 拍摄视频)与推理权重一律放 `assets/`；
-   引用库的 `assets/`、`weights/` 都是指向它的 **junction**(同一份文件,不是拷贝),
-   所以**用户只需要操作 `AIGenAnimPrj/assets`**。
+   **运行用的 fork** 里 `assets/{video,image,mixamo,body_models}` 与 `weights/*` 都是指向它的
+   junction(同一份文件,不是拷贝),所以**用户只需要操作 `AIGenAnimPrj/assets`**。
    交付物只写 `AIGenAnimPrj/outputs/`；动补入口没给 `--output-dir` 时会自动兜底到
    `outputs/video_cap/<名字>_<时间>`,不会写进引用库。
    它们体积大，下载方式见本文第 2、3 节。
@@ -37,6 +37,22 @@ AIGenAnimPrj/
 ```
 
 两个"UniMate"别混：`$UNIMATE_HOME` 指**外部只读仓库**，`pipelines/unimate/` 是**我们的封装**。
+
+**动补有两个仓库，别混（2026-11-13 定）**：
+
+| 角色 | 目录 | 规则 |
+|---|---|---|
+| 原作者仓库 | `H:\aiworks\motionPrj\Motion2MixamoRig` | **保持纯净、不做任何修改**，只 `git fetch` 用来同步上游 |
+| 我们的 fork | `H:\aiworks\motionPrj\Motion2MixamoRig_fork` | **所有改动都在这里**；pipeline 实际跑的是它 |
+
+配套约定：
+
+- venv 仍放在原作者仓库的 `.venv`（只是 Python 环境，不算改代码），editable 安装指向 **fork**。
+- fork 的 `assets/*`、`weights/*` 是指向 `AIGenAnimPrj/assets` 的 junction，素材只有一份。
+- `config.env` 的 `MOTION2MIXAMO_HOME` = fork，`MOTION2MIXAMO_UPSTREAM_HOME` = 原作者仓库。
+- **不要给原作者提 PR、不要往它的 main 推东西**；我们的改动只推 `redcool/Motion2MixamoRig`。
+- 同步上游：`git -C Motion2MixamoRig pull`（拿原作者更新）→
+  `git -C Motion2MixamoRig_fork pull upstream main`（把更新合进 fork 分支）→ 重跑冒烟。
 
 ## 2. 下载权重（必做）
 
