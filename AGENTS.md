@@ -42,7 +42,7 @@ AIGenAnimPrj/
 
 | 层 | 在哪 | 规则 |
 |---|---|---|
-| 上游代码 | fork 的 `main` 分支 | **只做镜像，永不提交**；main 与 upstream/main 同点 |
+| 上游代码 | fork 的 `main` 分支 | 平时与 `upstream/main` 同点；**允许提交**，但功能改动优先走 `fix/*` |
 | 我们的库补丁 | fork 的 `fix/*` 分支 | 只改必要文件、每处带开关、一次提交一件事 |
 | 我们的自研工具 | `AIGenAnimPrj/Motion2MixamoRig/tools/` | 新功能全在这里，**不进 fork** |
 
@@ -53,10 +53,12 @@ AIGenAnimPrj/
 - venv 在 `AIGenAnimPrj\.venv_m2mr`，editable 安装指向 fork。
 - fork 的 `assets/*`、`weights/*` 是指向 `AIGenAnimPrj/assets` 的 junction，素材只有一份。
 - `config.env` 的 `MOTION2MIXAMO_HOME` = fork；上游地址是 `config.py` 里的常量。
-- **不要给原作者提 PR、不要往它的 main 推任何东西**；改动只推 `redcool/Motion2MixamoRig` 的 `fix/*`。
+- **不要给原作者提 PR、不要往它的 main 推任何东西**；改动只推到 `redcool/Motion2MixamoRig`。
+- 分支习惯:`fix/*` 放功能/修复;直接往 `main` 提交也行(**允许**)——只要提交信息写清主题。
+  `main` 与上游偏离时,记得 `rebase upstream/main`,别让偏离越滚越大。
 - 同步上游：`git -C Motion2MixamoRig_fork fetch upstream` →
   `git -C Motion2MixamoRig_fork rebase upstream/main`（在 fix/* 上）→ 重跑冒烟。
-- 想在纯净上游上复现问题：`git checkout main`（不要在上面提交）。
+- 想在纯净上游上复现问题：`git checkout upstream/main --detach`，或 `git stash` 后在 `main` 上试。
 
 ## 2. 下载权重（必做）
 
