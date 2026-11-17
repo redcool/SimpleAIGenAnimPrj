@@ -38,21 +38,25 @@ AIGenAnimPrj/
 
 两个"UniMate"别混：`$UNIMATE_HOME` 指**外部只读仓库**，`pipelines/unimate/` 是**我们的封装**。
 
-**动补有两个仓库，别混（2026-11-13 定）**：
+**动补只有一个工作仓：fork（2026-11-13 定，B 方案）**
 
-| 角色 | 目录 | 规则 |
+| 层 | 在哪 | 规则 |
 |---|---|---|
-| 原作者仓库 | `H:\aiworks\motionPrj\Motion2MixamoRig` | **保持纯净、不做任何修改**，只 `git fetch` 用来同步上游 |
-| 我们的 fork | `H:\aiworks\motionPrj\Motion2MixamoRig_fork` | **所有改动都在这里**；pipeline 实际跑的是它 |
+| 上游代码 | fork 的 `main` 分支 | **只做镜像，永不提交**；main 与 upstream/main 同点 |
+| 我们的库补丁 | fork 的 `fix/*` 分支 | 只改必要文件、每处带开关、一次提交一件事 |
+| 我们的自研工具 | `AIGenAnimPrj/Motion2MixamoRig/tools/` | 新功能全在这里，**不进 fork** |
 
 配套约定：
 
-- venv 仍放在原作者仓库的 `.venv`（只是 Python 环境，不算改代码），editable 安装指向 **fork**。
+- 工作仓 `H:\aiworks\motionPrj\Motion2MixamoRig_fork`（origin=我们的 fork，upstream=原作者）；
+  原作者的本地克隆已退役到 `.trash`，**更新上游不需要它**。
+- venv 在 `AIGenAnimPrj\.venv_m2mr`，editable 安装指向 fork。
 - fork 的 `assets/*`、`weights/*` 是指向 `AIGenAnimPrj/assets` 的 junction，素材只有一份。
-- `config.env` 的 `MOTION2MIXAMO_HOME` = fork，`MOTION2MIXAMO_UPSTREAM_HOME` = 原作者仓库。
-- **不要给原作者提 PR、不要往它的 main 推东西**；我们的改动只推 `redcool/Motion2MixamoRig`。
-- 同步上游：`git -C Motion2MixamoRig pull`（拿原作者更新）→
-  `git -C Motion2MixamoRig_fork pull upstream main`（把更新合进 fork 分支）→ 重跑冒烟。
+- `config.env` 的 `MOTION2MIXAMO_HOME` = fork；上游地址是 `config.py` 里的常量。
+- **不要给原作者提 PR、不要往它的 main 推任何东西**；改动只推 `redcool/Motion2MixamoRig` 的 `fix/*`。
+- 同步上游：`git -C Motion2MixamoRig_fork fetch upstream` →
+  `git -C Motion2MixamoRig_fork rebase upstream/main`（在 fix/* 上）→ 重跑冒烟。
+- 想在纯净上游上复现问题：`git checkout main`（不要在上面提交）。
 
 ## 2. 下载权重（必做）
 
@@ -447,7 +451,7 @@ python core/action_index.py
 
 - 改完先跑 **冒烟测试**：`bash tests/smoke.sh`（59 项断言，约 8 秒；UniMate 解释器）。
   动了 `Motion2MixamoRig/` 再补跑一遍 m2mr 侧：
-  `Motion2MixamoRig\.venv\Scripts\python.exe tests/smoke.py`（79 项，含第 7 节动补断言）。
+  `AIGenAnimPrj\.venv_m2mr\Scripts\python.exe tests/smoke.py`（79 项，含第 7 节动补断言）。
   覆盖：关节识别、循环检测（合成周期数据）、静止保护、切循环语义、模块边界、
   动作契约字段、动作索引重名、工具可导入。
 - 再跑 `bash -n`（脚本）和 `python -m py_compile`（工具）。

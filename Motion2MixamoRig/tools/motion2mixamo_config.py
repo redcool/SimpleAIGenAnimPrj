@@ -80,13 +80,8 @@ def motion2mixamo_home() -> pathlib.Path:
         "  3. 把当前工作目录切到引用库根目录(或其子目录)后再运行")
 
 
-def upstream_home() -> pathlib.Path | None:
-    """原作者的仓库(只读、保持纯净),用于以后同步上游。没配就返回 None。"""
-    configured = os.environ.get("MOTION2MIXAMO_UPSTREAM_HOME", "").strip()
-    if not configured:
-        return None
-    candidate = pathlib.Path(configured).expanduser()
-    return candidate if candidate.is_absolute() else (PROJECT_ROOT / candidate)
+# 上游只以 git remote 的形式存在(fork 里的 upstream),本地不再保留第二份克隆。
+UPSTREAM_REPOSITORY_URL = "https://github.com/MaxLiu22/Motion2MixamoRig"
 
 
 def ensure_reference_package_importable() -> pathlib.Path:
@@ -274,7 +269,7 @@ def describe() -> dict[str, str]:
     """把当前解析结果整理成一行键值,便于启动时自检。"""
     return {
         "reference_repository": str(motion2mixamo_home()),
-        "upstream_repository": str(upstream_home()) if upstream_home() else "(未配置)",
+        "upstream_remote": UPSTREAM_REPOSITORY_URL,
         "python": venv_python(),
         "assets_home": str(assets_home()),
         "assets_video": str(assets_video()),

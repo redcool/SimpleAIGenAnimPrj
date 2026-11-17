@@ -102,7 +102,7 @@ GVHMR 的**绝对深度由焦距决定**;不给焦距时它按 ~43mm 等效镜�
 ## 常用命令
 
 全部用引用库的 venv 解释器:
-`H:\aiworks\motionPrj\Motion2MixamoRig\.venv\Scripts\python.exe`
+`H:\aiworks\motionPrj\AIGenAnimPrj\.venv_m2mr\Scripts\python.exe`
 
 ```powershell
 # 1) 单条:注入焦距 + 出预览

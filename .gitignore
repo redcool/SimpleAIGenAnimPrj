@@ -18,3 +18,6 @@ dataset/
 # 素材与受许可限制的模型（视频、Mixamo 角色、SMPL-X / MANO）：
 # 一律放 assets/，不入库（2026-11-12 用户定）
 assets/
+
+# 动补用的 Python 环境（7 GB，2026-11-13 从引用库目录搬进来）
+.venv_m2mr/

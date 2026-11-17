@@ -3,6 +3,22 @@
 版本号规则（见 Agent工作纪律.md 第 6 条）：
 x 世代版本（人手）、y 大版本（人手）、z 大功能（agent 可动）、w 小改动（agent 可动）。
 
+## 1.0.7.2
+
+按 B 方案收敛成**单仓三层**:只留 fork,上游只以 git remote 形式存在。
+
+- 原作者的本地克隆退役(74 MB 代码 → `.trash`,可恢复);更新上游不再需要它。
+- venv 从 `Motion2MixamoRig\.venv` 搬到 `AIGenAnimPrj\.venv_m2mr`(7.0 GB,同盘秒级);
+  搬完实测 torch 2.7.1+cu128 / cuda 可用 / gvhmr 可导入 / editable 仍解析到 fork。
+- fork 建 `main` 分支作为**纯上游镜像**(f05a718 == upstream/main),我们的补丁只在
+  `fix/foot-lock-ik-smooth`;**规则:永不往 main 提交**。
+- 配置:`MOTION2MIXAMO_HOME` = fork,`MOTION2MIXAMO_PYTHON` = 新 venv 路径;
+  删掉 `MOTION2MIXAMO_UPSTREAM_HOME`,上游改成 config.py 里的常量 URL。
+- 文档:AGENTS 与手册改为"单仓三层"(上游镜像 / fix 分支补丁 / 工程内自研工具),
+  同步上游 = `fetch upstream` + `rebase upstream/main`;所有旧 venv 路径同步更新。
+
+回归:doctor 全 [ok];`tests/smoke.py` 79 通过;复用骨架真实跑一条正常(脚锁 6.9cm / 髋位移 27 帧)。
+
 ## 1.0.7.1
 
 按用户规则把动补拆成**两个仓库**:原作者仓库保持纯净,fork 承载全部改动。

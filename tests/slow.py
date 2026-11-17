@@ -5,8 +5,8 @@
 放进冒烟测试会让"改一行就跑一遍"变得难受。
 
 跑法(必须用 m2mr 的解释器,要 numpy + 引用库):
-    Motion2MixamoRig\.venv\Scripts\python.exe tests/slow.py
-    Motion2MixamoRig\.venv\Scripts\python.exe tests/slow.py --clip <某个.glb>
+    AIGenAnimPrj\.venv_m2mr\Scripts\python.exe tests/slow.py
+    AIGenAnimPrj\.venv_m2mr\Scripts\python.exe tests/slow.py --clip <某个.glb>
 
 测什么:
     1. 落地测量:向量化实现 vs 逐帧完整蒙皮的参考实现,逐帧偏差必须 < 1 微米
