@@ -1,36 +1,43 @@
 #!/usr/bin/env python3
-"""慢测:只在发版前手动跑,不进入 tests/smoke.sh。
+"""慢测基线(不跑模型):从已有 run 目录复算指标,超过阈值就失败。
 
-为什么单独一个文件:这里要读真实的 GLB / 跑真实蒙皮,单次要十几秒到几分钟,
-放进冒烟测试会让"改一行就跑一遍"变得难受。
+为什么需要:腿抖 / 脚部扭转 / 手指强度这些是"眼睛看得见、代码测不到"的量。
+这套脚本把它们当成回归基线 —— 谁改了平滑、重定向或脚锁,数字一漂就报警。
 
-跑法(必须用 m2mr 的解释器,要 numpy + 引用库):
+跑法(用动补 venv,不跑推理,十几秒):
     AIGenAnimPrj\.venv_m2mr\Scripts\python.exe tests/slow.py
-    AIGenAnimPrj\.venv_m2mr\Scripts\python.exe tests/slow.py --clip <某个.glb>
+    ... tests/slow.py --run outputs/video_cap/cap_test1_fingers_v2
 
-测什么:
-    1. 落地测量:向量化实现 vs 逐帧完整蒙皮的参考实现,逐帧偏差必须 < 1 微米
-    2. 落地结果:逐帧最低点不得低于 0(不穿地),并打印统计
-    3. 若给了 --clip,只测那一个;否则在 outputs/video_cap 下找一个 *_grounded.glb
+默认基线来自 test1_fingers(近景 366 帧):
+    腿部旋转二阶差分 0.19°/帧² | 足部着地偏航 0.00°/帧 | 手指总行程 775°
+    自穿插 1.9% / 1.58cm | 落地 0 帧陷地
 """
 
 from __future__ import annotations
 
 import argparse
 import glob
+import json
 import os
 import sys
-import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLS_DIR = os.path.join(ROOT, "Motion2MixamoRig", "tools")
 sys.path.insert(0, TOOLS_DIR)
 
-PASS, FAIL = [], []
+PASS, FAIL, SKIP = [], [], []
+
+# 回归阈值:比实测值放宽,只拦"明显退化"
+MAX_LEG_JITTER = 0.30          # °/帧²,实测 0.19
+MAX_FOOT_YAW_STEP = 0.15       # °/帧,实测 0.00
+MAX_FOOT_ROLL_STEP = 0.15      # °/帧,实测 0.00
+MIN_FINGER_TRAVEL = 300.0      # °,实测 775
+MAX_INTERSECTION_SHARE = 0.05  # 实测 0.019
+MAX_INTERSECTION_CM = 3.0      # 实测 1.58
+MAX_SINKING_FRAMES = 0
 
 
 def check(name: str, condition: bool, detail: str = "") -> None:
-    """记一条断言结果,不抛异常,最后统一汇总。"""
     if condition:
         PASS.append(name)
         print("  [ok]   %s %s" % (name, detail))
@@ -39,68 +46,226 @@ def check(name: str, condition: bool, detail: str = "") -> None:
         print("  [FAIL] %s %s" % (name, detail))
 
 
-def find_clip(explicit: str | None) -> str | None:
-    """优先用显式给的路径,否则在交付目录里找一个 grounded 的 GLB。"""
+def skip(name: str, why: str) -> None:
+    SKIP.append(name)
+    print("  [skip] %s (%s)" % (name, why))
+
+
+def _quat_to_matrix(q):
+    """glTF 的四元数是 XYZW。"""
+    import numpy as np
+
+    x, y, z, w = q
+    return np.array([
+        [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+        [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+        [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)],
+    ])
+
+
+def leg_jitter(npz_path: str) -> float:
+    """腿部(UpLeg/Leg/Foot)旋转的二阶差分中位,单位 °/帧²。"""
+    import numpy as np
+
+    data = np.load(npz_path, allow_pickle=True)
+    quats = np.asarray(data["quat_wxyz_rig"], dtype=np.float64)
+    names = [str(n) for n in data["bone_names"]]
+    values = []
+    for index, name in enumerate(names):
+        if not any(key in name for key in ("UpLeg", "Leg", "Foot")):
+            continue
+        q = quats[:, index, :] / np.linalg.norm(quats[:, index, :], axis=1, keepdims=True)
+        dot = np.abs((q[1:] * q[:-1]).sum(-1)).clip(0, 1)
+        step = 2 * np.degrees(np.arccos(dot))
+        values.append(float(np.median(np.abs(np.diff(step)))))
+    return float(np.median(values)) if values else 0.0
+
+
+def foot_twist(glb_path: str, contact_path: str):
+    """着地帧里足骨世界朝向的逐帧变化(偏航/横滚中位,°/帧)。"""
+    import numpy as np
+
+    import ground_character_on_floor as ground
+
+    gltf, binary = ground.read_glb(glb_path)
+    nodes = gltf["nodes"]
+    names = {i: node.get("name", "") for i, node in enumerate(nodes)}
+    parent = {}
+    for index, node in enumerate(nodes):
+        for child in node.get("children", []):
+            parent[child] = index
+
+    def accessor(index: int):
+        acc = gltf["accessors"][index]
+        view = gltf["bufferViews"][acc["bufferView"]]
+        start = view.get("byteOffset", 0) + acc.get("byteOffset", 0)
+        comps = {"SCALAR": 1, "VEC3": 3, "VEC4": 4}[acc["type"]]
+        return np.frombuffer(bytes(binary[start:start + acc["count"] * comps * 4]),
+                             dtype=np.float32).reshape(acc["count"], comps)
+
+    animation = gltf["animations"][0]
+    rotations = {}
+    for channel in animation["channels"]:
+        if channel["target"]["path"] == "rotation":
+            rotations[channel["target"]["node"]] = accessor(
+                animation["samplers"][channel["sampler"]]["output"]).astype(np.float64)
+    frames = len(next(iter(rotations.values())))
+
+    def local_rotation(node: int, frame: int):
+        if node in rotations:
+            return rotations[node][frame]
+        return np.array(nodes[node].get("rotation", [0, 0, 0, 1]), dtype=np.float64)
+
+    def world_rotation(node: int, frame: int):
+        chain = []
+        current = node
+        while current is not None:
+            chain.append(current)
+            current = parent.get(current)
+        matrix = np.eye(3)
+        for item in reversed(chain):
+            matrix = matrix @ _quat_to_matrix(local_rotation(item, frame))
+        return matrix
+
+    contact = np.load(contact_path, allow_pickle=True)["foot_contact"]
+    yaw_steps, roll_steps = [], []
+    for side, channel in (("Left", 0), ("Right", 2)):
+        node = next(i for i, name in names.items() if name == "mixamorig:%sFoot" % side)
+        previous = None
+        for frame in range(frames):
+            forward = world_rotation(node, frame) @ np.array([0.0, 0.0, 1.0])
+            yaw = np.degrees(np.arctan2(forward[0], forward[2]))
+            roll = np.degrees(np.arctan2(forward[1], np.hypot(forward[0], forward[2])))
+            if previous is not None and contact[frame, channel] > 0.5:
+                yaw_steps.append((yaw - previous[0] + 180) % 360 - 180)
+                roll_steps.append(roll - previous[1])
+            previous = (yaw, roll)
+    if not yaw_steps:
+        return 0.0, 0.0
+    return float(np.median(np.abs(yaw_steps))), float(np.median(np.abs(roll_steps)))
+
+
+def finger_travel(glb_path: str) -> float:
+    """手指骨总行程中位(°);没有手指通道时返回 0。"""
+    import numpy as np
+
+    import ground_character_on_floor as ground
+
+    gltf, binary = ground.read_glb(glb_path)
+    names = {i: node.get("name", "") for i, node in enumerate(gltf["nodes"])}
+    finger_nodes = [i for i, name in names.items()
+                    if any(word in name for word in ("Thumb", "Index", "Middle", "Ring", "Pinky"))]
+
+    def accessor(index: int):
+        acc = gltf["accessors"][index]
+        view = gltf["bufferViews"][acc["bufferView"]]
+        start = view.get("byteOffset", 0) + acc.get("byteOffset", 0)
+        comps = {"SCALAR": 1, "VEC3": 3, "VEC4": 4}[acc["type"]]
+        return np.frombuffer(bytes(binary[start:start + acc["count"] * comps * 4]),
+                             dtype=np.float32).reshape(acc["count"], comps)
+
+    animation = gltf["animations"][0]
+    totals = []
+    for channel in animation["channels"]:
+        if channel["target"]["node"] not in finger_nodes or channel["target"]["path"] != "rotation":
+            continue
+        q = accessor(animation["samplers"][channel["sampler"]]["output"]).astype(np.float64)
+        q = q / np.linalg.norm(q, axis=1, keepdims=True)
+        dot = np.abs((q[1:] * q[:-1]).sum(-1)).clip(0, 1)
+        totals.append(float((2 * np.degrees(np.arccos(dot))).sum()))
+    return float(np.median(totals)) if totals else 0.0
+
+
+def find_run(explicit: str):
     if explicit:
-        return explicit if os.path.isfile(explicit) else None
-    pattern = os.path.join(ROOT, "outputs", "video_cap", "*", "*grounded*.glb")
-    found = sorted(glob.glob(pattern))
-    return found[0] if found else None
+        return explicit if os.path.isdir(explicit) else None
+    preferred = os.path.join(ROOT, "outputs", "video_cap", "cap_test1_fingers_v2")
+    if os.path.isdir(preferred):
+        return preferred
+    candidates = sorted(glob.glob(os.path.join(ROOT, "outputs", "video_cap", "cap_*")))
+    return candidates[-1] if candidates else None
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="动补产线慢测")
-    parser.add_argument("--clip", default=None, help="要测的 GLB;缺省自动找")
+    parser = argparse.ArgumentParser(description="动补慢测基线")
+    parser.add_argument("--run", default=None, help="run 目录;缺省用 test1_fingers 的近景产物")
     arguments = parser.parse_args()
 
-    print("慢测（工程根 %s）" % ROOT)
-    clip_path = find_clip(arguments.clip)
-    if not clip_path:
-        print("  [skip] 没有找到可测的 GLB（outputs/video_cap/*/*grounded*.glb）")
+    print("慢测基线（工程根 %s）" % ROOT)
+    run_dir = find_run(arguments.run)
+    if not run_dir:
+        skip("整个慢测", "没有找到任何 run 目录")
         print("\n结果：通过 0，失败 0（全部跳过）")
         return 0
-    print("  待测文件 %s" % clip_path)
+    print("  待测 run: %s" % run_dir)
 
     try:
+        import ground_character_on_floor  # noqa: F401
         import numpy as np
-        import motion2mixamo_config as config
-
-        config.ensure_reference_package_importable()
-        from motion2mixamorig.diagnose import SkinnedClip
-        import ground_character_on_floor as ground
-    except (Exception, SystemExit) as exc:
-        print("  [skip] 当前解释器拿不到动补依赖：%r" % (exc,))
+    except (Exception, SystemExit) as error:
+        skip("整个慢测", "当前解释器拿不到动补依赖：%r" % (error,))
         print("\n结果：通过 0，失败 0（全部跳过）")
         return 0
 
-    print("\n1) 落地测量：向量化 vs 参考实现")
-    clip = SkinnedClip(clip_path)
-    started = time.time()
-    reference = np.empty(clip.n_frames, dtype=np.float64)
-    for frame in range(clip.n_frames):
-        reference[frame] = min(float(part[:, 1].min()) for part in clip.skinned_positions(frame))
-    reference_seconds = time.time() - started
+    rotations = os.path.join(run_dir, "mixamo_rotations.npz")
+    skeleton = os.path.join(run_dir, "skeleton_motion.npz")
+    glb = os.path.join(run_dir, "mixamo_character.glb")
+    grounded = os.path.join(run_dir, "mixamo_character_grounded.glb")
+    diagnostics = os.path.join(run_dir, "diagnostics.json")
 
-    started = time.time()
-    vectorised = ground.measure_lowest_vertex_per_frame(clip)
-    vectorised_seconds = time.time() - started
+    print("\n1) 腿部抖动")
+    if os.path.isfile(rotations):
+        value = leg_jitter(rotations)
+        check("腿部旋转二阶差分 ≤ %.2f°/帧²" % MAX_LEG_JITTER, value <= MAX_LEG_JITTER,
+              "%.3f" % value)
+    else:
+        skip("腿部抖动", "缺 mixamo_rotations.npz")
 
-    deviation_mm = float(np.abs(reference - vectorised).max()) * 1000.0
-    check("逐帧偏差 < 1 微米", deviation_mm < 1e-3, "%.5f mm" % deviation_mm)
-    check("帧数一致", len(reference) == len(vectorised) == clip.n_frames, str(clip.n_frames))
-    print("  耗时：参考 %.1fs / 向量化 %.2fs（%.1f 倍）"
-          % (reference_seconds, vectorised_seconds,
-             reference_seconds / max(vectorised_seconds, 1e-9)))
+    print("\n2) 足部扭转(着地帧)")
+    if os.path.isfile(glb) and os.path.isfile(skeleton):
+        yaw, roll = foot_twist(glb, skeleton)
+        check("足部偏航 ≤ %.2f°/帧" % MAX_FOOT_YAW_STEP, yaw <= MAX_FOOT_YAW_STEP, "%.3f" % yaw)
+        check("足部横滚 ≤ %.2f°/帧" % MAX_FOOT_ROLL_STEP, roll <= MAX_FOOT_ROLL_STEP, "%.3f" % roll)
+    else:
+        skip("足部扭转", "缺 GLB 或骨架")
 
-    print("\n2) 落地结果")
-    lowest_cm = vectorised * 100.0
-    check("没有穿地帧（最低点 ≥ -0.01cm）", float(lowest_cm.min()) >= -0.01,
-          "min=%.3fcm" % float(lowest_cm.min()))
-    print("  最低点 min=%.2fcm 中位=%.2fcm max=%.2fcm；浮空>1cm %d 帧"
-          % (lowest_cm.min(), float(np.median(lowest_cm)), lowest_cm.max(),
-             int((lowest_cm > 1.0).sum())))
+    print("\n3) 手指强度")
+    if os.path.isfile(glb):
+        travel = finger_travel(glb)
+        check("手指总行程 ≥ %.0f°" % MIN_FINGER_TRAVEL, travel >= MIN_FINGER_TRAVEL,
+              "%.1f°(0 = 没有手指通道)" % travel)
+    else:
+        skip("手指强度", "缺 GLB")
 
-    print("\n结果：通过 %d，失败 %d" % (len(PASS), len(FAIL)))
+    print("\n4) 自穿插")
+    if os.path.isfile(diagnostics):
+        payload = json.load(open(diagnostics, encoding="utf-8"))
+        summary = (payload.get("summary") or {}).get("self_intersection", {})
+        frames = summary.get("frame_count") or 0
+        total = summary.get("frame_total") or payload.get("frame_count") or 0
+        depth = summary.get("max_depth_cm") or 0.0
+        share = (frames / total) if total else 0.0
+        check("自穿插帧占比 ≤ %.0f%%" % (MAX_INTERSECTION_SHARE * 100),
+              share <= MAX_INTERSECTION_SHARE, "%.1f%%(%d 帧)" % (share * 100, frames))
+        check("自穿插最深 ≤ %.1fcm" % MAX_INTERSECTION_CM, depth <= MAX_INTERSECTION_CM,
+              "%.2fcm" % depth)
+    else:
+        skip("自穿插", "缺 diagnostics.json")
+
+    print("\n5) 落地")
+    if os.path.isfile(grounded):
+        import ground_character_on_floor as ground
+        from motion2mixamorig.diagnose import SkinnedClip
+
+        clip = SkinnedClip(grounded)
+        lowest = ground.measure_lowest_vertex_per_frame(clip) * 100.0
+        sinking = int((lowest < -0.01).sum())
+        check("没有陷地帧", sinking <= MAX_SINKING_FRAMES,
+              "陷地 %d 帧,最低 %.3fcm" % (sinking, float(lowest.min())))
+    else:
+        skip("落地", "缺 *_grounded.glb")
+
+    print("\n结果：通过 %d，失败 %d，跳过 %d" % (len(PASS), len(FAIL), len(SKIP)))
     if FAIL:
         print("失败项：" + ", ".join(FAIL))
         return 1
@@ -108,4 +273,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

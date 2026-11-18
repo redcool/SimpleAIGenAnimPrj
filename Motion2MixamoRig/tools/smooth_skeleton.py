@@ -45,6 +45,25 @@ def smooth_series(values: np.ndarray, sigma: float) -> np.ndarray:
     return result.reshape(values.shape)
 
 
+def smooth_file(source: Path, output: Path, sigma: float) -> Path:
+    """把一份 skeleton npz 低通后写到 output;手指与着地字段原样保留。"""
+    data = np.load(source, allow_pickle=True)
+    contents = {key: data[key] for key in data.files}
+    joints = np.asarray(contents["joints_3d"], dtype=np.float64)
+    root = np.asarray(contents["root_translation"], dtype=np.float64)
+    before = np.median(np.linalg.norm(np.diff(joints, n=2, axis=0), axis=-1)) * 1000
+    contents["joints_3d"] = smooth_series(joints, sigma).astype(np.float32)
+    contents["root_translation"] = smooth_series(root, sigma).astype(np.float32)
+    after = np.median(
+        np.linalg.norm(np.diff(contents["joints_3d"].astype(np.float64), n=2, axis=0), axis=-1)
+    ) * 1000
+    LOGGER.info("关节二阶差分中位:%.2f -> %.2f mm/帧²(sigma=%.2f)", before, after, sigma)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    np.savez(output, **contents)
+    LOGGER.info("已写出 %s", output)
+    return output
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="动补骨架时间低通")
     parser.add_argument("source", help="run 目录或 skeleton_motion.npz")

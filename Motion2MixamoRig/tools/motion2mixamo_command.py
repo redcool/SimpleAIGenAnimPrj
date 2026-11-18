@@ -212,11 +212,98 @@ def consume_scale_arguments(arguments: list[str]) -> list[str]:
     return remaining
 
 
+
+BODY_SMOOTH_FLAGS = ("--body-smooth",)
+
+
+def _pop_option(arguments: list[str], flag: str) -> tuple[list[str], str | None]:
+    """摘掉一个 `--flag value` / `--flag=value`,返回值与是否出现过。"""
+    remaining: list[str] = []
+    value: str | None = None
+    index = 0
+    while index < len(arguments):
+        token = arguments[index]
+        if token == flag and index + 1 < len(arguments):
+            value = arguments[index + 1]
+            index += 2
+            continue
+        if token.startswith(flag + "="):
+            value = token.split("=", 1)[1]
+            index += 1
+            continue
+        remaining.append(token)
+        index += 1
+    return remaining, value
+
+
+def _replace_option(arguments: list[str], flag: str, value: str) -> list[str]:
+    """把 `--flag value` 的值换成 value(没有就追加)。"""
+    remaining, _ = _pop_option(arguments, flag)
+    return remaining + [flag, value]
+
+
+def _ensure_flag(arguments: list[str], flag: str) -> list[str]:
+    """确保布尔开关在参数里(它不吃值,不能用 _pop_option 处理)。"""
+    return arguments if flag in arguments else arguments + [flag]
+
+
+def run_with_body_smooth(arguments: list[str], sigma_frames: float) -> int:
+    """先把骨架低通一次,再用平滑后的骨架重跑 —— 一条命令完成两步。
+
+    第一阶段只做抽取(--no-preview),产物放 <最终目录>/_extract;第二阶段用
+    --skeleton 复用,输出到最终目录。这样既不多花抽取时间,也保留了中间产物。
+    """
+    import subprocess
+
+    import smooth_skeleton
+
+    final_arguments, output_dir = _pop_option(arguments, "--output-dir")
+    if not output_dir:
+        LOGGER.error("--body-smooth 需要明确的输出目录(先给 --output-dir)")
+        return 2
+    final_dir = Path(output_dir)
+    stage_dir = final_dir / "_extract"
+    stage_dir.mkdir(parents=True, exist_ok=True)
+
+    skeleton_argument, existing_skeleton = _pop_option(final_arguments, "--skeleton")
+    if existing_skeleton:
+        # 已经有骨架就直接平滑它,跳过抽取。
+        source_npz = Path(existing_skeleton)
+        LOGGER.info("复用已有骨架 %s", source_npz)
+    else:
+        stage_arguments = _ensure_flag(
+            _replace_option(final_arguments, "--output-dir", str(stage_dir)), "--no-preview")
+        LOGGER.info("阶段 1/2 抽取骨架 -> %s", stage_dir)
+        completed = subprocess.run([sys.executable, "-m", "motion2mixamorig.cli", *stage_arguments])
+        if completed.returncode != 0:
+            LOGGER.error("阶段 1 失败(退出码 %d)", completed.returncode)
+            return completed.returncode
+        source_npz = stage_dir / "skeleton_motion.npz"
+
+    if not source_npz.is_file():
+        LOGGER.error("找不到骨架文件:%s", source_npz)
+        return 2
+    smoothed_npz = source_npz.with_name("skeleton_smoothed_b%d.npz" % round(sigma_frames * 10))
+    written = smooth_skeleton.smooth_file(source_npz, smoothed_npz, sigma_frames)
+    LOGGER.info("阶段 2/2 用平滑骨架重跑 -> %s", final_dir)
+
+    stage_two = _replace_option(_replace_option(final_arguments, "--skeleton", str(written)), "--output-dir", str(final_dir))
+    return subprocess.run([sys.executable, "-m", "motion2mixamorig.cli", *stage_two]).returncode
+
+
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="[%(name)s] %(message)s", stream=sys.stdout)
-    sys.argv = [sys.argv[0]] + inject_default_output_directory(
+    arguments = inject_default_output_directory(
         inject_smoothing_defaults(consume_scale_arguments(sys.argv[1:])))
     ensure_ssl_certificates()
+
+    smoothed_arguments, body_smooth = _pop_option(arguments, "--body-smooth")
+    if body_smooth is not None:
+        sigma = float(body_smooth)
+        if sigma > 0.0 and "run" in smoothed_arguments:
+            return run_with_body_smooth(smoothed_arguments, sigma)
+
+    sys.argv = [sys.argv[0]] + smoothed_arguments
     install_focal_injection()
     from motion2mixamorig.cli import main as m2mr_main
 
