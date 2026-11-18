@@ -265,6 +265,16 @@ def foot_lock_smooth_seconds() -> float:
         return 0.05
 
 
+def foot_rotate_smooth_seconds() -> float:
+    """足部朝向锚定/低通(秒),作为 --foot-rotate-smooth 的默认值;0 关闭。"""
+    text = os.environ.get("MOTION2MIXAMO_FOOT_ROTATE_SMOOTH", "").strip() or "0.10"
+    try:
+        return float(text)
+    except ValueError:
+        LOGGER.warning("MOTION2MIXAMO_FOOT_ROTATE_SMOOTH 不是数字(%s),用 0.10", text)
+        return 0.10
+
+
 def describe() -> dict[str, str]:
     """把当前解析结果整理成一行键值,便于启动时自检。"""
     return {
@@ -281,6 +291,7 @@ def describe() -> dict[str, str]:
         "ffprobe": _optional_tool_name(ffprobe_executable),
         "smooth_sigma_frames": str(smooth_sigma_frames()),
         "foot_lock_smooth_seconds": str(foot_lock_smooth_seconds()),
+        "foot_rotate_smooth_seconds": str(foot_rotate_smooth_seconds()),
         "distance_metres": str(distance_metres()),
         "person_height_metres": str(person_height_metres()),
     }
