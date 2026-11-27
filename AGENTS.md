@@ -459,8 +459,8 @@ python core/action_index.py
 - 改完先跑 **冒烟测试**：`bash tests/smoke.sh`（59 项断言，约 8 秒；UniMate 解释器）。
   动了 `Motion2MixamoRig/` 再补跑一遍 m2mr 侧：
   `AIGenAnimPrj\.venv_m2mr\Scripts\python.exe tests/smoke.py`（79 项，含第 7 节动补断言）。
-  再跑 `AIGenAnimPrj\.venv_m2mr\Scripts\python.exe tests/slow.py`（7 项指标基线：腿抖/足扭/手指/
-  穿模/落地，不跑推理；数字漂了就说明改动有副作用，见 §11.7）。
+  再跑 `AIGenAnimPrj\.venv_m2mr\Scripts\python.exe tests/slow.py`（8 项指标基线：腿抖/足扭/切换顿挫/
+  手指/穿模/落地，不跑推理；数字漂了就说明改动有副作用，见 §11.7）。
   覆盖：关节识别、循环检测（合成周期数据）、静止保护、切循环语义、模块边界、
   动作契约字段、动作索引重名、工具可导入。
 - 再跑 `bash -n`（脚本）和 `python -m py_compile`（工具）。
@@ -480,7 +480,31 @@ python core/action_index.py
   `core/action_schema.py`；加来源/加字段只改那里，工具与文档跟着走。
 - 提交信息格式：`type: 一句话说明，vX.Y.Z.W`（type 用 feat/fix/refactor/test/docs/chore），
   版本号与 `VERSION` 一致；一次提交只做一件事。
-- 版本号：字段改动 → w+1；新增能力 → z+1 并在 `CHANGELOG.md` 写清楚。
+
+### 版本号规则（原文照抄 `docsRules/Agent工作纪律.md` 第 6 条）
+
+`x.y.z.w` 四段：
+
+| 段 | 谁改 | 什么时候动 |
+|---|---|---|
+| `x` 世代版本 | **人手** | 换一代 |
+| `y` 大版本 | **人手** | 跨阶段 |
+| `z` 大功能版本 | 一版人手操作，之后 agent 可操作 | **该版本承诺的功能清单全部完成并有验证**才升 |
+| `w` 小版本 | agent | CRUD 级改动（修 bug、补文档、调参数） |
+
+**`z` 的判定**：承诺的功能清单没完成前，**不升 z，只升 w**。
+例：`0.0.1` 的功能还没完结，期间所有修正与新增都记 `0.0.1.2` / `0.0.1.3`；功能完结后才到 `0.0.2`。
+
+落到本工程的执行方式：`CHANGELOG.md` 里每个 z 版本对应一个**功能清单**；
+清单条目没打完之前，提交只把 `w` 加一，并在提交信息里说明这是清单里的哪一条。
+
+### 工程纪律（外部规则，原文在别处）
+
+本工程的编码与协作纪律来自 `H:\ai_works\SimpleMcpServer\docsRules\`：
+`Agent工作纪律.md`（流程、版本号、夜班、目录卫生）与 `Agent代码工程纪律.md`（架构、命名、日志、红线）。
+**动补 fork 的落地写法在 fork 自己的 `AGENTS.md` 末节**（那边是英文上游代码，注释保持英文），
+本工程自己的代码一律：类型注解、`logging` 不用 `print`、中文注释说明「为什么」、一函数一件事。
+夜班（22:00–10:00 自主决策）要留的记录放 `docs/夜班/`（模板见那里的 `README.md`）。
 
 ## 11. 动补产线（m2mr）—— 新用户从这里开始
 
