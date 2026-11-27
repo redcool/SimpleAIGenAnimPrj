@@ -3,6 +3,17 @@
 把 [UniMate](https://github.com/Friedrich-M/UniMate)（文本 → 任意骨架动作）做成一条可复用的动画产线：
 **体检 → 精简 → 打标签 → 采样 → 循环化 → 导出 Unity 能吃的 FBX**。
 
+本工程里其实有**两条平行的产线**，产物都汇总到 `outputs/`：
+
+| 产线 | 输入 | 输出 | 命令入口 | 交付目录 |
+|---|---|---|---|---|
+| **A. UniMate（模型生成）** | 一段文字 prompt + 已绑定的角色 | 新动作（可循环） | `pipelines/unimate/scripts/*.sh` | `outputs/actions/<动作>/` |
+| **B. 动作库接入** | 现成 FBX 片段（Mixamo 等） | 同一套角色的动作 | `unimate-import-clip.sh` | `outputs/actions/<动作>/` |
+| **C. 动补（Motion2MixamoRig）** | 一段真人视频 / 一张照片 | Mixamo 骨架角色动画（含手指） | `Motion2MixamoRig/tools/motion2mixamo_command.py` | `outputs/video_cap/<cap_*>/` |
+
+动补这一条**不经过 UniMate**，它跑的是我们自己的 fork（见 `AGENTS.md` §11）；
+两条产线的动作最后都会被 `core/action_index.py` 排进同一张索引表。
+
 本工程**不修改 UniMate**，只把它当固定版本的依赖。所有对上游内部函数的调用都收在
 `tools/unimate_api.py` 一个文件里，上游升级只改那一个文件。
 
@@ -13,7 +24,7 @@
    下载方式见 [AGENTS.md](AGENTS.md)。
 3. 临时文件一律进 `tmp/`，删掉的文件进 `.trash/`，同名文件不覆盖（自动加 `_v2`）。
 
-## 快速开始
+## 快速开始 A：UniMate（模型生成动作）
 
 **前提：模型已经绑定好**（一个 armature + 蒙皮网格）。
 UniMate 不做自动绑骨/蒙皮，绑定要在外部工具里完成——用什么工具、怎么接进来，见
@@ -49,6 +60,51 @@ Windows 上通过 WSL 调：
 wsl -e bash /mnt/h/..../AIGenAnimPrj/pipelines/unimate/scripts/unimate-pipeline.sh --input "..."
 ```
 
+## 快速开始 B：动补（真人视频 → Mixamo 动作）
+
+**前提**：`assets/` 里已有 `body_models/smplx/SMPLX_NEUTRAL.npz`、`body_models/mano/MANO_RIGHT.pkl`、
+`mixamo/<角色>.fbx`，以及一段单人在画面内的视频（许可与下载见 `AGENTS.md` §11.2）。
+
+```powershell
+# 解释器只有一个：动补专用的 venv（不在引用库目录里）
+$py = 'H:\aiworks\motionPrj\AIGenAnimPrj\.venv_m2mr\Scripts\python.exe'
+$t  = 'H:\aiworks\motionPrj\AIGenAnimPrj\Motion2MixamoRig\tools'
+Set-Location 'H:\aiworks\motionPrj\Motion2MixamoRig_fork'   # 工作仓（fork）
+
+# 0. 体检：SMPL-X / MANO / 角色 / 素材 / 依赖
+& $py "$t\motion2mixamo_command.py" doctor --detect-hands
+
+# 1. 跑一条（--body-smooth 会自动做“抽取→平滑骨架→重跑”，推荐）
+& $py "$t\motion2mixamo_command.py" run --video 'assets\video\test1_fingers.mp4' `
+  --rig 'assets\mixamo\X_Bot.fbx' --device cuda --detect-hands `
+  --distance 4.0 --person-height 1.70 --body-smooth 1.5 `
+  --output-dir 'H:\aiworks\motionPrj\AIGenAnimPrj\outputs\video_cap\cap_test1'
+
+# 2. 落地修正（上游只按脚骨估鞋底，实测 30~40% 的帧浮空/陷地）
+& $py "$t\ground_character_on_floor.py" outputs\video_cap\cap_test1
+
+# 3. 出 Unity 能吃的 FBX（65 骨）
+& 'H:\Program Files\blender-5.2.0-windows-x64\blender.exe' -b --factory-startup `
+  --python "$t\blender\export_character_fbx.py" -- `
+  outputs\video_cap\cap_test1\mixamo_character_grounded.glb `
+  outputs\video_cap\cap_test1\mixamo_character_grounded.fbx 30
+
+# 4. 写契约 + 重建索引（和模型/库动作排进同一张表）
+& $py core\action_meta.py --dir outputs\video_cap\cap_test1 --name cap_test1 `
+  --source capture --rig X_Bot --origin 'test1_fingers.mp4' --not-in-place `
+  --capture-run outputs\video_cap\cap_test1
+& $py core\action_index.py
+```
+
+尺度怎么给（最容易出错的一步）：`--distance 4.0 --person-height 1.70` 会自动按
+“像素身高”反推焦距；也可以直接 `--focal-pixels 1065`。**都不给**时上游按 ~43mm 等效估，
+位移会虚高约一倍。
+
+三个平滑旋钮（数字见 `AGENTS.md` §11.4）：`--body-smooth`（全身抖动，**需显式给**，推荐 1.5）、
+`--foot-lock-smooth`（膝抖，默认 0.05）、`--foot-rotate-smooth`（脚掌扭转，默认 0.10）。
+
+跑完先看这两个文件：`diagnostics.json`（自穿插）和 `videos/compare.mp4`（四宫格对照）。
+详细参数、批量、双机位融合、排错见 [docs/动补操作手册.md](docs/动补操作手册.md)。
 ## 目录
 
 按能力分目录（v1.0.5.0 起，详见 `docs/目录重构说明.md`）：
@@ -58,10 +114,12 @@ AIGenAnimPrj/
 ├── core/              跨来源共用：env.sh、pipeline_config、action_meta、action_index
 ├── pipelines/
 │   └── unimate/       UniMate 抽卡与库片段接入（scripts/ 入口 + tools/ 实现）
-├── Motion2MixamoRig/  动补重定向（独立模块）
+├── Motion2MixamoRig/  动补模块：自研工具 + config（编码在这里）
 ├── scripts/  tools/   兼容层：老命令仍可用，只转发并打印弃用提示
-├── models/            ★ 权重（不入库）
-├── outputs/           ★ rig / samples / actions（不入库）
+├── assets/            ★ 素材与受许可模型/权重（不入库）：video/ image/ mixamo/ body_models/ weights/
+├── .venv_m2mr/        ★ 动补专用 venv（不入库，7 GB）
+├── models/            ★ UniMate 权重（不入库）
+├── outputs/           ★ rig / samples / actions / video_cap（不入库）
 ├── dataset/           ★ UniML3D 数据集（可选，不入库）
 ├── docs/              操作手册、产线规范、能力清单、重构说明
 └── tmp/  .trash/      临时文件 / 回收站（不入库）
@@ -103,11 +161,23 @@ bash pipelines/unimate/scripts/unimate-loop.sh --samples <dir> --name X_Bot --ri
 
 ## 已知限制
 
+**UniMate 产线**：
+
 - 关节数上限 71（人体专用权重固定 22）。超了必须先精简。
 - 动作是**原地**的，位移交给 CharacterController。
 - 没有脚部 IK，脚底可能滑动。
 - 循环只保证姿势和速度接得上，**不保证步态周期正确**。
 - 关节标签靠规则 / LLM，异常绑定可能标错，必须看 `preview.png` 和 `REVIEW.md`。
+
+**动补（m2mr）产线**：
+
+- **单人**：多人入镜或人出画面会失败（预检会拦）。
+- 输出固定 **30 fps**（源 60 fps 会被降采样）。
+- 绝对位移取决于焦距：不给焦距/距离时世界尺度会虚高（见上）。
+- **手指需要足够像素**：1080p 下离相机 4 m，手指只有约 6 px，HaMeR 只能给出抖动的手势；
+  要评手指质量请拍 1.2–1.5 m。
+- 落地与脚部稳定靠本工程的工具 + fork 补丁（`ground_character_on_floor.py`、
+  `--foot-lock-smooth`、`--foot-rotate-smooth`），不是上游默认行为。
 
 ## 版本
 
@@ -117,5 +187,14 @@ bash pipelines/unimate/scripts/unimate-loop.sh --samples <dir> --name X_Bot --ri
 
 本工程代码 MIT（见 `LICENSE`）。
 
-底层 [UniMate](https://github.com/Friedrich-M/UniMate) 代码 MIT，但其**权重为 CC BY-NC 4.0（不可商用）**，
-训练数据受 Mixamo / Objaverse / Truebones 各自条款约束。商用前请自行处理授权。
+| 组件 | 许可 | 商用 |
+|---|---|---|
+| 本工程代码 | MIT | ✅ |
+| [UniMate] 代码 / 权重 | MIT / **CC BY-NC 4.0** | 权重不可商用 |
+| SMPL-X、MANO | 学术免费 | 商用需向 MPI 购买 |
+| Mixamo 角色与动画 | Adobe 条款 | 可 |
+| Ultralytics YOLO（2D 检测） | AGPL-3.0 | 需商业授权或开源 |
+| **GVHMR（动补核心）** | **仅研究用途** | **无公开商用渠道，这是动补商用的唯一硬阻塞** |
+
+动补产线要商用，必须先解决 GVHMR 的授权，或换可商用的单目动补方案；
+UniMate 两条产线不受影响。训练数据另受 Mixamo / Objaverse / Truebones 各自条款约束。

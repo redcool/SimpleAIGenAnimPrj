@@ -116,6 +116,11 @@ ls models/unimate_mixamo_f60_v2/checkpoints/checkpoint_step_120000.pt   # 必须
 bash setup.sh                                                          # 6 项依赖 + 版本检查
 ```
 
+### 动补（m2mr）的权重是另一套
+
+动补不读 `models/`，它在 `assets/weights/` 下自动下载 GvHMR / ViTPose / YOLO / HaMeR
+（约 7.9 GB）。HaMeR 那 6 GB 建议手动抓，见 **§11.2 与 §11.6**。
+
 ## 3. 下载 UniML3D 数据集（可选）
 
 只有两种情况需要：① 想用训练集的 caption 当 prompt 参考；② 想训练或做数据侧对比。
@@ -454,6 +459,8 @@ python core/action_index.py
 - 改完先跑 **冒烟测试**：`bash tests/smoke.sh`（59 项断言，约 8 秒；UniMate 解释器）。
   动了 `Motion2MixamoRig/` 再补跑一遍 m2mr 侧：
   `AIGenAnimPrj\.venv_m2mr\Scripts\python.exe tests/smoke.py`（79 项，含第 7 节动补断言）。
+  再跑 `AIGenAnimPrj\.venv_m2mr\Scripts\python.exe tests/slow.py`（7 项指标基线：腿抖/足扭/手指/
+  穿模/落地，不跑推理；数字漂了就说明改动有副作用，见 §11.7）。
   覆盖：关节识别、循环检测（合成周期数据）、静止保护、切循环语义、模块边界、
   动作契约字段、动作索引重名、工具可导入。
 - 再跑 `bash -n`（脚本）和 `python -m py_compile`（工具）。
@@ -474,3 +481,127 @@ python core/action_index.py
 - 提交信息格式：`type: 一句话说明，vX.Y.Z.W`（type 用 feat/fix/refactor/test/docs/chore），
   版本号与 `VERSION` 一致；一次提交只做一件事。
 - 版本号：字段改动 → w+1；新增能力 → z+1 并在 `CHANGELOG.md` 写清楚。
+
+## 11. 动补产线（m2mr）—— 新用户从这里开始
+
+> 一句话：**一段真人视频 → Mixamo 骨架角色动画（GLB + FBX）**，带手指、落地修正、脚部稳定与穿模报告。
+> 这条产线与 UniMate 平行，产物也汇总到 `outputs/`，但**交付目录是 `outputs/video_cap/`**。
+
+### 11.1 两个仓库：只有一个在工作
+
+| 角色 | 位置 | 规则 |
+|---|---|---|
+| **工作仓（我们跑的就是它）** | `H:\aiworks\motionPrj\Motion2MixamoRig_fork` | `main` ≈ 上游；我们的补丁在 `fix/*` 分支 |
+| 上游（只在 git remote 里） | `upstream` = https://github.com/MaxLiu22/Motion2MixamoRig | 不本地克隆、不提 PR、不推它的 main |
+
+- 原作者的本地克隆已退役到 `.trash`；**更新上游不需要它**：
+  `git -C Motion2MixamoRig_fork fetch upstream` → `git rebase upstream/main`（在 `fix/*` 上）→ 重跑冒烟。
+- venv 在 **`H:\aiworks\motionPrj\AIGenAnimPrj\.venv_m2mr`**（不在引用库目录里），
+  editable 安装指向 fork。**所有动补命令都用这个解释器**，不要用系统 python。
+- fork 里 `assets/{video,image,mixamo,body_models}` 与 `weights/*` 都是指向
+  `AIGenAnimPrj/assets` 的 junction —— **素材只有一份，用户只操作 `AIGenAnimPrj/assets`**。
+
+### 11.2 必须先备好的文件（许可受限，用户提供）
+
+| 文件 | 放到 | 来源 |
+|---|---|---|
+| `SMPLX_NEUTRAL.npz` | `assets/body_models/smplx/` | https://smpl-x.is.tue.mpg.de/ （注册后下载完整包，**瘦身版会缺 hands/lmk 字段**） |
+| `MANO_RIGHT.pkl`（+LEFT） | `assets/body_models/mano/` | https://mano.is.tue.mpg.de/ 的 `mano_v1_2.zip` |
+| `X_Bot.fbx` 等 Mixamo 角色 | `assets/mixamo/` | https://www.mixamo.com/ |
+| 拍摄视频 / 图片 | `assets/video/`、`assets/image/` | 单人、全身在画面内 |
+
+推理权重（GvHMR / ViTPose / YOLO / HaMeR，约 7.9 GB）在 `assets/weights/`，
+首次运行自动下载；**HaMeR 那 6 GB 建议手动抓**（见 11.6）。
+
+### 11.3 一条命令跑通（含平滑，推荐起点）
+
+```powershell
+$py = 'H:\aiworks\motionPrj\AIGenAnimPrj\.venv_m2mr\Scripts\python.exe'
+$t  = 'H:\aiworks\motionPrj\AIGenAnimPrj\Motion2MixamoRig\tools'
+Set-Location 'H:\aiworks\motionPrj\Motion2MixamoRig_fork'
+
+# 先体检：SMPL-X / MANO / 角色 / 素材 / 依赖
+& $py "$t\motion2mixamo_command.py" doctor --detect-hands
+
+# 跑一条：给距离（4m/1.7m）就自动反推焦距；也可以直接给 --focal-pixels
+& $py "$t\motion2mixamo_command.py" run --video 'assets\video\test1_fingers.mp4' `
+  --rig 'assets\mixamo\X_Bot.fbx' --device cuda --detect-hands `
+  --distance 4.0 --person-height 1.70 --body-smooth 1.5 `
+  --output-dir 'H:\aiworks\motionPrj\AIGenAnimPrj\outputs\video_cap\cap_test1'
+```
+
+跑完会打印 `输出目录 …`；接着做落地 + 出 FBX + 写契约 + 重建索引：
+
+```powershell
+& $py "$t\ground_character_on_floor.py" outputs\video_cap\cap_test1
+& 'H:\Program Files\blender-5.2.0-windows-x64\blender.exe' -b --factory-startup `
+  --python "$t\blender\export_character_fbx.py" -- `
+  outputs\video_cap\cap_test1\mixamo_character_grounded.glb `
+  outputs\video_cap\cap_test1\mixamo_character_grounded.fbx 30
+& $py core\action_meta.py --dir outputs\video_cap\cap_test1 --name cap_test1 `
+  --source capture --rig X_Bot --origin 'test1_fingers.mp4' --not-in-place `
+  --capture-run outputs\video_cap\cap_test1
+& $py core\action_index.py
+```
+
+### 11.4 三个平滑旋钮（都有默认值，一般不用改）
+
+| 旋钮 | 默认 | 治什么 | 实测（test1_fingers, 366 帧） |
+|---|---|---|---|
+| `--body-smooth <帧>` | 无默认，需显式给（推荐 1.5） | 全身抖动：一步完成“抽取→平滑骨架→重跑” | 腿 0.53→0.19 °/帧² |
+| `--foot-lock-smooth <秒>` | 0.05 | 脚锁 IK 追噪声 → 膝盖抖 | 腿 −42% |
+| `--foot-rotate-smooth <秒>` | 0.10 | 着地时脚掌绕前掌“扭转” | 足偏航 1.34→0.00 °/帧 |
+
+后两个从 `Motion2MixamoRig/config.env` 读默认值（`MOTION2MIXAMO_FOOT_LOCK_SMOOTH`、
+`_FOOT_ROTATE_SMOOTH`），入口自动补成命令行参数，显式传参则覆盖；
+`--body-smooth` 是**显式开关**（它会多跑一遍管线，所以不默认打开），
+只有手动两步模式才会用到 `MOTION2MIXAMO_SMOOTH_SIGMA`。
+
+### 11.5 其它常用命令
+
+| 场景 | 命令要点 |
+|---|---|
+| 只换角色、不重跑抽取 | `run --skeleton outputs/.../skeleton_motion.npz --rig ...` |
+| 批量 + 质检门禁 | `tools/run_batch_captures.py --videos assets/video --distance 4.0`（报告落 `<out>/_batch_reports/`） |
+| 双机位融合 | `tools/fuse_camera_views.py out.npz cam1/skeleton_motion.npz cam2/...` |
+| 版本对比 | `tools/plot_trajectory_compare.py`、`tools/make_comparison_video.py` |
+| 静止图 | `run --image assets/image/x.jpg` |
+
+参数总表、配方、排错：`docs/动补操作手册.md`（比本节更细）。
+
+### 11.6 排错速查（都踩过）
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| `body model not found` | 先 import 了 gvhmr 再导出路径 | 用本工程入口跑（它先 `export_gvhmr_env`） |
+| `CERTIFICATE_VERIFY_FAILED` | python 的 urllib 没有 CA 包 | 入口已自动设 `SSL_CERT_FILE` 到 certifi；手动跑库内命令时自己设 |
+| HaMeR 权重“卡住不动” | 库里边下边解、无进度无超时 | 用 `tools/fetch_hamer_weights.py`（可续传，只留 2 个文件） |
+| 手指几乎不动 | 人离相机太远（1080p 下手指 6px） | 用 `--distance` 正确反推焦距；拍 1.2–1.5 m 近景 |
+| 位移比实际大/小 | 没给焦距或距离 | `--focal-pixels` 或 `--distance`；两者都给时焦距优先 |
+| 轮到哪一步报错看不懂 | 中间产物缺失 | 看 `run.json` / `diagnostics.json`；`diagnose <run>` 可重算 |
+
+### 11.7 测试（改完必跑）
+
+```powershell
+$py tests\smoke.py        # 79 项，含第 7 节动补断言，约 10 秒
+$py tests\slow.py         # 7 项指标基线（腿抖/足扭/手指/穿模/落地），不跑推理
+bash tests/smoke.sh        # UniMate 侧 59 项；动补那节会 [skip]
+```
+
+`tests/slow.py` 是**回归红线**：腿抖 ≤0.30 °/帧²、足部偏航/横滚 ≤0.15 °/帧、
+手指行程 ≥300°、自穿插 ≤5% 且 ≤3cm、不被地面穿透。数字漂了就是改坏了。
+
+### 11.8 产物与契约
+
+```
+outputs/video_cap/<cap_*>/
+├── mixamo_character.glb / _grounded.glb   # glTF（Blender / Unity 都能读）
+├── mixamo_character_grounded.fbx          # Unity 用这个（65 骨）
+├── mixamo_rotations.npz / skeleton_motion.npz
+├── diagnostics.json                       # 自穿插报告
+├── videos/{compare,mixamo_character,…}.mp4
+├── _extract/                              # --body-smooth 时的第一段抽取
+└── action.json                            # 契约：source=capture, qa.check=motion_capture
+```
+
+契约唯一出处是 `core/action_schema.py`；`action_index.py` 会把它和模型/库的动作排在同一张表里。

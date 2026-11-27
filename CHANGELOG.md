@@ -3,6 +3,21 @@
 版本号规则（见 Agent工作纪律.md 第 6 条）：
 x 世代版本（人手）、y 大版本（人手）、z 大功能（agent 可动）、w 小改动（agent 可动）。
 
+## 1.0.7.5
+
+补文档:让**新接手的 agent 只看 AGENTS.md / README.md 就能上手两条产线**。
+
+- `AGENTS.md` 新增 **§11 动补产线(m2mr)**:两个仓库怎么分工、必须先备的许可文件、
+  一条命令跑通的完整流程(doctor → run → 落地 → FBX → 契约 → 索引)、三个平滑旋钮与实测数字、
+  其它常用命令、6 条排错、测试红线、产物结构。§2 补"动补权重是另一套(assets/weights, 7.9GB)",
+  §10 补 `tests/slow.py`。
+- `README.md` 从"只讲 UniMate"扩成**两条产线**:开头加产线对照表(A 模型 / B 库 / C 动补),
+  新增"快速开始 B:动补"(PowerShell 六步,含尺度怎么给、三个平滑旋钮、先看哪两个文件),
+  目录树补 `assets/`、`.venv_m2mr/`、`outputs/video_cap/`,已知限制按产线拆开(动补:单人/30fps/
+  手指像素/落地与脚部靠本工程工具),许可段改成表格并点明 **GVHMR 仅研究用途**。
+- 文档里出现的 11 个路径已逐一核对存在(venv、fork、SMPL-X、MANO、X_Bot、素材、HaMeR 权重、
+  action_meta、smooth_skeleton、fetch_hamer、Blender)。
+
 ## 1.0.7.4
 
 P0 两件:平滑合成一条命令 + 指标写成回归基线。
