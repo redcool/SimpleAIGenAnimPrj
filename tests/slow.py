@@ -35,6 +35,7 @@ MIN_FINGER_TRAVEL = 300.0      # °,实测 775
 MAX_INTERSECTION_SHARE = 0.05  # 实测 0.019
 MAX_INTERSECTION_CM = 3.0      # 实测 1.58
 MAX_SINKING_FRAMES = 0
+MAX_TRANSITION_POP_MM = 30.0   # 着地/离地那一下的脚位移,实测 20~22mm(blend 0.25)
 
 
 def check(name: str, condition: bool, detail: str = "") -> None:
@@ -176,10 +177,86 @@ def finger_travel(glb_path: str) -> float:
     return float(np.median(totals)) if totals else 0.0
 
 
+def transition_pop(glb_path: str, contact_path: str):
+    """接触切换那一帧脚位移的中位(mm);平稳段的中位一并返回做参照。"""
+    import numpy as np
+
+    import ground_character_on_floor as ground
+
+    gltf, binary = ground.read_glb(glb_path)
+    nodes = gltf["nodes"]
+    names = {i: node.get("name", "") for i, node in enumerate(nodes)}
+    parent = {}
+    for index, node in enumerate(nodes):
+        for child in node.get("children", []):
+            parent[child] = index
+
+    def accessor(index: int):
+        acc = gltf["accessors"][index]
+        view = gltf["bufferViews"][acc["bufferView"]]
+        start = view.get("byteOffset", 0) + acc.get("byteOffset", 0)
+        comps = {"SCALAR": 1, "VEC3": 3, "VEC4": 4}[acc["type"]]
+        return np.frombuffer(bytes(binary[start:start + acc["count"] * comps * 4]),
+                             dtype=np.float32).reshape(acc["count"], comps)
+
+    animation = gltf["animations"][0]
+    tracks = {}
+    for channel in animation["channels"]:
+        node = channel["target"]["node"]
+        path = channel["target"]["path"]
+        if path in ("translation", "rotation", "scale"):
+            tracks.setdefault(node, {})[path] = accessor(
+                animation["samplers"][channel["sampler"]]["output"]).astype(np.float64)
+    frames = np.load(contact_path, allow_pickle=True)["foot_contact"].shape[0]
+
+    def local(node: int, frame: int):
+        position = np.array(nodes[node].get("translation", [0.0, 0.0, 0.0]), dtype=np.float64)
+        rotation = np.array(nodes[node].get("rotation", [0.0, 0.0, 0.0, 1.0]), dtype=np.float64)
+        scale = np.array(nodes[node].get("scale", [1.0, 1.0, 1.0]), dtype=np.float64)
+        data = tracks.get(node, {})
+        if "translation" in data:
+            position = data["translation"][frame]
+        if "rotation" in data:
+            rotation = data["rotation"][frame]
+        if "scale" in data:
+            scale = data["scale"][frame]
+        return position, rotation, scale
+
+    def world(node: int, frame: int):
+        chain = []
+        current = node
+        while current is not None:
+            chain.append(current)
+            current = parent.get(current)
+        matrix = np.eye(4)
+        for item in reversed(chain):
+            position, rotation, scale = local(item, frame)
+            block = np.eye(4)
+            block[:3, :3] = _quat_to_matrix(rotation) @ np.diag(scale)
+            block[:3, 3] = position
+            matrix = matrix @ block
+        return matrix
+
+    contact = np.load(contact_path, allow_pickle=True)["foot_contact"]
+    pop, steady = [], []
+    for side, pair in (("Left", (0, 1)), ("Right", (2, 3))):
+        node = next(i for i, name in names.items() if name == "mixamorig:%sFoot" % side)
+        positions = np.stack([world(node, f)[:3, 3] for f in range(frames)])
+        planted = (contact[:, pair[0]] > 0.5) | (contact[:, pair[1]] > 0.5)
+        steps = np.linalg.norm(np.diff(positions, axis=0), axis=1) * 1000.0
+        switches = np.flatnonzero(planted[1:] != planted[:-1])
+        both = planted[1:] & planted[:-1]
+        pop.extend(steps[switches].tolist())
+        steady.extend(steps[both].tolist())
+    if not pop:
+        return 0.0, 0.0
+    return float(np.median(pop)), float(np.median(steady))
+
+
 def find_run(explicit: str):
     if explicit:
         return explicit if os.path.isdir(explicit) else None
-    preferred = os.path.join(ROOT, "outputs", "video_cap", "cap_test1_fingers_v2")
+    preferred = os.path.join(ROOT, "outputs", "video_cap", "cap_test1_fingers_v3")
     if os.path.isdir(preferred):
         return preferred
     candidates = sorted(glob.glob(os.path.join(ROOT, "outputs", "video_cap", "cap_*")))
@@ -228,6 +305,14 @@ def main() -> int:
         check("足部横滚 ≤ %.2f°/帧" % MAX_FOOT_ROLL_STEP, roll <= MAX_FOOT_ROLL_STEP, "%.3f" % roll)
     else:
         skip("足部扭转", "缺 GLB 或骨架")
+
+    print("\n2b) 着地切换的顿挫")
+    if os.path.isfile(glb) and os.path.isfile(skeleton):
+        pop, steady = transition_pop(glb, skeleton)
+        check("切换帧脚位移 ≤ %.0fmm" % MAX_TRANSITION_POP_MM,
+              pop <= MAX_TRANSITION_POP_MM, "%.2fmm(平稳段 %.2fmm)" % (pop, steady))
+    else:
+        skip("切换顿挫", "缺 GLB 或骨架")
 
     print("\n3) 手指强度")
     if os.path.isfile(glb):

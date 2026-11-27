@@ -544,16 +544,17 @@ Set-Location 'H:\aiworks\motionPrj\Motion2MixamoRig_fork'
 & $py core\action_index.py
 ```
 
-### 11.4 三个平滑旋钮（都有默认值，一般不用改）
+### 11.4 四个旋钮（三个有默认值，一般不用改）
 
 | 旋钮 | 默认 | 治什么 | 实测（test1_fingers, 366 帧） |
 |---|---|---|---|
 | `--body-smooth <帧>` | 无默认，需显式给（推荐 1.5） | 全身抖动：一步完成“抽取→平滑骨架→重跑” | 腿 0.53→0.19 °/帧² |
 | `--foot-lock-smooth <秒>` | 0.05 | 脚锁 IK 追噪声 → 膝盖抖 | 腿 −42% |
 | `--foot-rotate-smooth <秒>` | 0.10 | 着地时脚掌绕前掌“扭转” | 足偏航 1.34→0.00 °/帧 |
+| `--foot-blend <秒>` | 0.25 | 着地/离地那一下的“顿”（脚被猛地钉住） | 切换帧脚位移 29.7→21.5mm（−27%），平稳段不变 |
 
-后两个从 `Motion2MixamoRig/config.env` 读默认值（`MOTION2MIXAMO_FOOT_LOCK_SMOOTH`、
-`_FOOT_ROTATE_SMOOTH`），入口自动补成命令行参数，显式传参则覆盖；
+后三个从 `Motion2MixamoRig/config.env` 读默认值（`MOTION2MIXAMO_FOOT_LOCK_SMOOTH`、
+`_FOOT_ROTATE_SMOOTH`、`_FOOT_BLEND`），入口自动补成命令行参数，显式传参则覆盖；
 `--body-smooth` 是**显式开关**（它会多跑一遍管线，所以不默认打开），
 只有手动两步模式才会用到 `MOTION2MIXAMO_SMOOTH_SIGMA`。
 
@@ -584,12 +585,12 @@ Set-Location 'H:\aiworks\motionPrj\Motion2MixamoRig_fork'
 
 ```powershell
 $py tests\smoke.py        # 79 项，含第 7 节动补断言，约 10 秒
-$py tests\slow.py         # 7 项指标基线（腿抖/足扭/手指/穿模/落地），不跑推理
+$py tests\slow.py         # 8 项指标基线（腿抖/足扭/切换顿挫/手指/穿模/落地），不跑推理
 bash tests/smoke.sh        # UniMate 侧 59 项；动补那节会 [skip]
 ```
 
-`tests/slow.py` 是**回归红线**：腿抖 ≤0.30 °/帧²、足部偏航/横滚 ≤0.15 °/帧、
-手指行程 ≥300°、自穿插 ≤5% 且 ≤3cm、不被地面穿透。数字漂了就是改坏了。
+`tests/slow.py` 是**回归红线**（8 项）：腿抖 ≤0.30 °/帧²、足部偏航/横滚 ≤0.15 °/帧、
+着地切换脚位移 ≤30mm、手指行程 ≥300°、自穿插 ≤5% 且 ≤3cm、不被地面穿透。数字漂了就是改坏了。
 
 ### 11.8 产物与契约
 

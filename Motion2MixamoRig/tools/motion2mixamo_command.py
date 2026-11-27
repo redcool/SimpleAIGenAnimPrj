@@ -143,6 +143,8 @@ def inject_smoothing_defaults(arguments: list[str]) -> list[str]:
         arguments = arguments + ["--foot-lock-smooth", str(config.foot_lock_smooth_seconds())]
     if not any(item == "--foot-rotate-smooth" or item.startswith("--foot-rotate-smooth=") for item in arguments):
         arguments = arguments + ["--foot-rotate-smooth", str(config.foot_rotate_smooth_seconds())]
+    if not any(item == "--foot-blend" or item.startswith("--foot-blend=") for item in arguments):
+        arguments = arguments + ["--foot-blend", str(config.foot_blend_seconds())]
     return arguments
 
 

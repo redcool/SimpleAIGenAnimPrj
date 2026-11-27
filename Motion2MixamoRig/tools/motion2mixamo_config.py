@@ -275,6 +275,16 @@ def foot_rotate_smooth_seconds() -> float:
         return 0.10
 
 
+def foot_blend_seconds() -> float:
+    """脚锁在着地/离地处的渐入渐出时长(秒),--foot-blend 的默认值;越长越柔和。"""
+    text = os.environ.get("MOTION2MIXAMO_FOOT_BLEND", "").strip() or "0.25"
+    try:
+        return float(text)
+    except ValueError:
+        LOGGER.warning("MOTION2MIXAMO_FOOT_BLEND 不是数字(%s),用 0.25", text)
+        return 0.25
+
+
 def describe() -> dict[str, str]:
     """把当前解析结果整理成一行键值,便于启动时自检。"""
     return {
@@ -292,6 +302,7 @@ def describe() -> dict[str, str]:
         "smooth_sigma_frames": str(smooth_sigma_frames()),
         "foot_lock_smooth_seconds": str(foot_lock_smooth_seconds()),
         "foot_rotate_smooth_seconds": str(foot_rotate_smooth_seconds()),
+        "foot_blend_seconds": str(foot_blend_seconds()),
         "distance_metres": str(distance_metres()),
         "person_height_metres": str(person_height_metres()),
     }
