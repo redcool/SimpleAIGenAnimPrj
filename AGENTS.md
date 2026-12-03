@@ -649,7 +649,7 @@ outputs/video_cap/<cap_*>/
 |---|---|---|
 | 代码 | `extractors/footmr.py` | `extractors/exmr.py` |
 | 开关 | `M2MR_FOOTMR_REPO` + `M2MR_FOOTMR_PYTHON` | `M2MR_EXMR_REPO` + `M2MR_EXMR_PYTHON` |
-| 其它 | `_STATIC`(1=静态机位)、`_SAPIENS`(1=用 Sapiens)、`_F_MM`(焦距mm)、`_POSTPROC`(0=关后处理) | `_MODE`、`_STATIC`、`_SNAP` |
+| 其它 | `_STATIC`(1=静态机位)、`_SAPIENS`(1=用 Sapiens)、`_F_MM`(焦距mm)、`_POSTPROC`(0=关后处理)、`_RUNNER`(不渲染的运行器) | `_MODE`、`_STATIC`、`_SNAP` |
 | gated 权重 | **没有**（GVHMR ckpt + 它自己的 ckpt + YOLO，全公开） | **SAM 3D Body（Meta，人工审批）** |
 | 输入产物 | `hmr4d_results.pt`(`smpl_params_global`) | `results.npz`(76 关节) |
 | 脚接触 | 优先取模型里的 contact；没有就按**世界速度**推（静止=着地） | `static_conf_logits[:, :4]` → sigmoid |
@@ -661,7 +661,10 @@ outputs/video_cap/<cap_*>/
 2. 下它的 `footmr_checkpoint.ckpt`（作者学校网盘）+ GVHMR checkpoints + YOLO，放进 `inputs/checkpoints/`；
 3. `config.env` 写 `M2MR_FOOTMR_REPO` / `M2MR_FOOTMR_PYTHON`；
 4. `doctor --set-extractor footmr` 看两项（checkout、checkpoints；`--detect-hands` 还会查 HaMeR）；
-5. `run --set-extractor footmr --video … --rig … --detect-hands`，产物与 GVHMR 完全同构。
+5. `config.env` 再写 `M2MR_FOOTMR_RUNNER=…/Motion2MixamoRig/tools/footmr_runner.py`：
+   官方 demo 会顺带渲染预览，而渲染要 **SMPL**（与 SMPL-X 是两份注册文件）；我们只要动作，
+   这个运行器复用它的预处理与推理、跳过渲染，**不用再申请 SMPL**。
+6. `run --set-extractor footmr --video … --rig … --detect-hands`，产物与 GVHMR 完全同构。
 
 **还没验证的（Stage 1）**：FootMR 只是把 demo 跑通就够了吗——它的 `hmr4d_results.pt` 里
 contact 字段名按 hmr4d 惯例猜了 5 种（`foot_contact` / `pred_contact` / `contact` /

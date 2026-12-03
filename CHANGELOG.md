@@ -3,6 +3,21 @@
 版本号规则（见 Agent工作纪律.md 第 6 条）：
 x 世代版本（人手）、y 大版本（人手）、z 大功能（agent 可动）、w 小改动（agent 可动）。
 
+## 1.0.7.11
+
+FootMR 接入补齐「不渲染」这条路，并为 WSL 环境做准备。
+
+- 新增 `Motion2MixamoRig/tools/footmr_runner.py`：复用 FootMR 的预处理与推理、**跳过渲染**。
+  原因是官方 demo 渲染要 **SMPL**（与 SMPL-X 是两份不同的注册文件），我们只要动作数据，
+  没必要再申请一套模型；同时省掉几分钟渲染。
+- fork 的 `extractors/footmr.py` 支持 `M2MR_FOOTMR_RUNNER`：设了就跑运行器，没设仍走官方 demo。
+- `config.example.env` / `config.env` 增加 `M2MR_FOOTMR_RUNNER` 一行；AGENTS §11.9 补第 5 步。
+
+环境（WSL2，进行中）：conda env `footmr` 已建；torch cu128 下载中；
+FootMR 的 `footmr_checkpoint.ckpt`（178.9 MB）已从作者学校网盘取到 173.9 MB；
+GVHMR/HMR2/ViTPose/YOLO/SMPL-X 用软链复用 `assets/` 里的同一份。
+下一步是编 pytorch3d（需要 nvcc，脚本已含 cuda-nvcc）并跑一段素材。
+
 ## 1.0.7.10
 
 第二后端改选 **FootMR**（无 gated 权重），ExMR 转为暂缓。
