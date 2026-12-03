@@ -458,7 +458,7 @@ python core/action_index.py
 
 - 改完先跑 **冒烟测试**：`bash tests/smoke.sh`（59 项断言，约 8 秒；UniMate 解释器）。
   动了 `Motion2MixamoRig/` 再补跑一遍 m2mr 侧：
-  `AIGenAnimPrj\.venv_m2mr\Scripts\python.exe tests/smoke.py`（90 项，含第 7/8 节动补与 ExMR 断言）。
+  `AIGenAnimPrj\.venv_m2mr\Scripts\python.exe tests/smoke.py`（102 项，含第 7/8/9 节动补、ExMR、FootMR 断言）。
   再跑 `AIGenAnimPrj\.venv_m2mr\Scripts\python.exe tests/slow.py`（8 项指标基线：腿抖/足扭/切换顿挫/
   手指/穿模/落地，不跑推理；数字漂了就说明改动有副作用，见 §11.7）。
   覆盖：关节识别、循环检测（合成周期数据）、静止保护、切循环语义、模块边界、
@@ -608,7 +608,7 @@ Set-Location 'H:\aiworks\motionPrj\Motion2MixamoRig_fork'
 ### 11.7 测试（改完必跑）
 
 ```powershell
-$py tests\smoke.py        # 90 项，含第 7 节动补 + 第 8 节 ExMR 映射断言，约 10 秒
+$py tests\smoke.py        # 102 项，含第 7 节动补 + 第 8/9 节 ExMR、FootMR 映射断言，约 10 秒
 $py tests\slow.py         # 8 项指标基线（腿抖/足扭/切换顿挫/手指/穿模/落地），不跑推理
 bash tests/smoke.sh        # UniMate 侧 59 项；动补那节会 [skip]
 ```
@@ -631,35 +631,40 @@ outputs/video_cap/<cap_*>/
 
 契约唯一出处是 `core/action_schema.py`；`action_index.py` 会把它和模型/库的动作排在同一张表里。
 
-### 11.9 第二后端：ExMR（可选，默认关闭）
+### 11.9 第二后端：FootMR（首选，无 gated 权重）／ExMR（暂缓）
 
-动补默认走 GVHMR。要更强的手指/脚接触时，可以换成 **ExMR**——它是 GVHMR 的扩展
-(FootMR 精修脚、HandMR 精修手)，输出 76 个 SMPL-X 关节 + 静态概率 + MANO 手指姿态。
+动补默认走 GVHMR。要更好的**脚部与脚接触**时，用 **FootMR**（3DV 2026，ExMR 的脚部那半边）：
+它只需要公开权重（GVHMR checkpoints + FootMR ckpt + YOLO，可选 Sapiens），**没有任何 gated 模型**。
+手指继续用我们已有的 HaMeR，所以「脚 + 手」两半都能拿到，不依赖 Meta 的审批。
+
+**ExMR 暂缓**：它把手部也做了（HandMR），但强依赖 Meta 的 **SAM 3D Body**（gated）；
+连带的后果不只是我们自己等审批——**别人用我们的库也要去申请**，这是分发层面的硬伤。
+代码已经写好并测过（`extractors/exmr.py`，默认关闭），等哪天 gated 不再是障碍再启用。
 
 **为什么能做进来**：`motion2mixamorig/extractors/base.py` 定义了 `MotionExtractor` 协议
-(输出 24 个 SMPL 关节、Y-up、米、连续世界系)，ExMR 的 `results.npz` 天生对得上；
+(输出 24 个 SMPL 关节、Y-up、米、连续世界系)，两个后端都往这个契约里映射；
 手指是 MANO 约定，直接复用已有的 `hand_retarget`。所以**加后端 = 加一个映射模块**。
 
-| 项 | 约定 |
-|---|---|
-| 代码 | `Motion2MixamoRig_fork/motion2mixamorig/extractors/exmr.py`（在 fork 里） |
-| 开关 | `M2MR_EXMR_REPO`（含 `tools/demo.py` 的 checkout）+ `M2MR_EXMR_PYTHON` |
-| 其它 | `M2MR_EXMR_MODE`(fast/balanced/accurate)、`M2MR_EXMR_STATIC`(1=静态机位)、`M2MR_EXMR_SNAP` |
-| 默认 | 不设 = 不启用；`--set-extractor gvhmr` 仍是默认 |
-| 关节映射 | 24 个 SMPL 名按**名字**取；SMPL-X 没有 hand 关节，用四个指根均值合成 |
-| 脚接触 | `static_conf_logits[:, :4]` → sigmoid → (F,4)，正是脚锁要的四通道 |
-| 手指 | `left/right_hand_pose (L,45)` → (F,2,15,3,3)，复用 `hand_retarget` |
+| 项 | FootMR（首选） | ExMR（暂缓） |
+|---|---|---|
+| 代码 | `extractors/footmr.py` | `extractors/exmr.py` |
+| 开关 | `M2MR_FOOTMR_REPO` + `M2MR_FOOTMR_PYTHON` | `M2MR_EXMR_REPO` + `M2MR_EXMR_PYTHON` |
+| 其它 | `_STATIC`(1=静态机位)、`_SAPIENS`(1=用 Sapiens)、`_F_MM`(焦距mm)、`_POSTPROC`(0=关后处理) | `_MODE`、`_STATIC`、`_SNAP` |
+| gated 权重 | **没有**（GVHMR ckpt + 它自己的 ckpt + YOLO，全公开） | **SAM 3D Body（Meta，人工审批）** |
+| 输入产物 | `hmr4d_results.pt`(`smpl_params_global`) | `results.npz`(76 关节) |
+| 脚接触 | 优先取模型里的 contact；没有就按**世界速度**推（静止=着地） | `static_conf_logits[:, :4]` → sigmoid |
+| 手指 | 走我们既有的 HaMeR（`--detect-hands`） | 它自带 HandMR（`hand_pose` 45 → 复用 `hand_retarget`） |
 
-启用步骤（**只有人能做**，agent 不代做）：
+启用 FootMR（**只有人能做安装这一步**）：
 
-1. HuggingFace 上申请 **SAM 3D Body** 的访问（gated，人工审批）；
-2. 在 WSL2 里按 ExMR 的 `docs/INSTALL.md` 建环境（py3.12 + torch 2.8 cu128，约 8 GB 显存）；
-3. 在 `config.env` 写 `M2MR_EXMR_REPO` / `M2MR_EXMR_PYTHON`；
-4. `motion2mixamo_command.py doctor --set-extractor exmr` 看四项检查（SAM 3D Body 那行为
-   红是正常的，直到权重就位）；
-5. 跑一条：`run --set-extractor exmr --video … --rig …`，产物与 GVHMR 完全同构
-   (骨架 / 脚接触 / 手指 / 落地 / 三个平滑旋钮全都能用)。
+1. 在 WSL2 里克隆 FootMR 并按它的 `docs/INSTALL.md` 建环境（需要 pytorch3d，Windows 原生很难装）；
+2. 下它的 `footmr_checkpoint.ckpt`（作者学校网盘）+ GVHMR checkpoints + YOLO，放进 `inputs/checkpoints/`；
+3. `config.env` 写 `M2MR_FOOTMR_REPO` / `M2MR_FOOTMR_PYTHON`；
+4. `doctor --set-extractor footmr` 看两项（checkout、checkpoints；`--detect-hands` 还会查 HaMeR）；
+5. `run --set-extractor footmr --video … --rig … --detect-hands`，产物与 GVHMR 完全同构。
 
-尚未完成的（Stage 1）：用真实素材对比 ExMR 与 GVHMR 的手指与脚接触；
-合成数据已经验证映射与契约，缺的只是权重与环境。
+**还没验证的（Stage 1）**：FootMR 只是把 demo 跑通就够了吗——它的 `hmr4d_results.pt` 里
+contact 字段名按 hmr4d 惯例猜了 5 种（`foot_contact` / `pred_contact` / `contact` /
+`static_conf_logits` / `contacts`），**首次真跑后要按实际 key 对齐**；没有 contact 时走速度推导，
+这条路径已经在冒烟里用合成数据测过（静止脚 0.84、移动脚 0）。
 

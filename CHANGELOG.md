@@ -3,6 +3,26 @@
 版本号规则（见 Agent工作纪律.md 第 6 条）：
 x 世代版本（人手）、y 大版本（人手）、z 大功能（agent 可动）、w 小改动（agent 可动）。
 
+## 1.0.7.10
+
+第二后端改选 **FootMR**（无 gated 权重），ExMR 转为暂缓。
+
+起因：ExMR 强依赖 Meta 的 SAM 3D Body（HF 人工审批）。除了我们自己等，
+**别人用我们的库也得去申请** —— 这是分发层面的硬伤，不只是排期问题。
+FootMR 是同一作者的脚部模型（3DV 2026），权重全部公开，正好补我们最弱的一环。
+
+- fork 新增 `extractors/footmr.py`：跑 FootMR 的 demo，读 `hmr4d_results.pt`，
+  用既有的 GVHMR 关节助手把 `smpl_params_global` 变成 24 关节；
+  脚接触优先取模型字段（5 种常见 key 都试），没有就**按世界速度推**（静止=着地，soft sigmoid）；
+  `--detect-hands` 仍走我们的 HaMeR，所以「脚 + 手」两半都齐。
+- 开关：`M2MR_FOOTMR_REPO` / `_PYTHON` / `_STATIC` / `_SAPIENS` / `_F_MM` / `_POSTPROC`；
+  Windows 上解释器是 POSIX 路径时自动 `wsl -e` 并改写 `/mnt/<盘>/` 路径。
+- `doctor --set-extractor footmr` 报 checkout 与 checkpoints 两项（`--detect-hands` 追加 HaMeR）。
+- 冒烟新增第 9 节 12 条断言（展平/参数挑选/contact 归一化/速度推导），总计 **102 项**。
+- ExMR 代码保留（`extractors/exmr.py`，默认关闭），文档标注暂缓。
+
+未验证（Stage 1）：FootMR 的 contact 字段真实 key 名；真实素材上与 GVHMR 的脚部对比。
+
 ## 1.0.7.9
 
 动补第二后端 **ExMR** 进入工程（Stage 0：接口与映射先立住，不依赖 gated 权重）。

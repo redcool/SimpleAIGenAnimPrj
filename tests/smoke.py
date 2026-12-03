@@ -548,11 +548,74 @@ def test_exmr_backend() -> None:
     else:
         check("ExMR: 缺 joints_global 会报错", False, "没有抛异常")
 
+
+def test_footmr_backend() -> None:
+    """FootMR 后端：预测展平、参数挑选、脚接触（模型没给就按速度推）。合成数据。"""
+    print("\n9) 第二后端 FootMR（合成数据，无 gated 权重）")
+    try:
+        import numpy as np
+        from motion2mixamorig.extractors import footmr
+    except Exception as exc:
+        print("  [skip] 拿不到 footmr 模块（%s）" % repr(exc)[:80])
+        return
+
+    frames = 6
+    payload = {
+        "smpl_params_global": {
+            "transl": np.zeros((frames, 3)),
+            "global_orient": np.zeros((frames, 3)),
+            "body_pose": np.zeros((frames, 63)),
+        },
+        "K_fullimg": np.tile(np.eye(3), (frames, 1, 1)),
+        "fps": 30.0,
+    }
+    flat = footmr.flatten_prediction(payload)
+    check("FootMR: 展平保留组名", "smpl_params_global/transl" in flat, str(sorted(flat)[:3]))
+    check("FootMR: 标量也收进来", float(flat["fps"]) == 30.0)
+
+    params = footmr.params_from_prediction(flat)
+    check("FootMR: 挑出 SMPL-X 参数", set(params) == {"global_orient", "body_pose", "transl"}, str(sorted(params)))
+    missing = dict(flat)
+    missing.pop("smpl_params_global/global_orient")
+    try:
+        footmr.params_from_prediction(missing)
+    except ValueError:
+        check("FootMR: 缺 global_orient 会报错", True)
+    else:
+        check("FootMR: 缺 global_orient 会报错", False, "没有抛异常")
+
+    logits = np.zeros((frames, 6))
+    logits[:, :4] = [6.0, 6.0, -6.0, -6.0]
+    contact = footmr.normalize_contact(logits, frames)
+    check("FootMR: 6 通道 logits -> 4 通道", contact.shape == (frames, 4), str(contact.shape))
+    check("FootMR: logits 走 sigmoid", bool(contact[0, 0] > 0.99 and contact[0, 2] < 0.01), str(np.round(contact[0], 3)))
+    two = np.tile([1.0, 0.0], (frames, 1))
+    contact2 = footmr.normalize_contact(two, frames)
+    check("FootMR: 2 通道扩成 4 通道", np.allclose(contact2[:, :2], 1.0) and np.allclose(contact2[:, 2:], 0.0))
+    check("FootMR: 长度不符返回 None", footmr.normalize_contact(logits, frames + 1) is None)
+
+    # 静止的左脚(高接触) + 每帧移动的右脚(低接触)
+    joints = np.zeros((frames, 24, 3))
+    joints[:, 7, :] = [0.1, 0.1, 0.0]
+    joints[:, 10, :] = [0.1, 0.05, 0.0]
+    joints[:, 8, :] = np.linspace(0.0, 1.0, frames)[:, None] * np.array([1.0, 0.0, 0.0])
+    joints[:, 11, :] = joints[:, 8, :]
+    derived = footmr.derive_foot_contact(joints, 30.0)
+    check("FootMR: 静止脚判为接触", bool(derived[:, 0].mean() > 0.8 and derived[:, 1].mean() > 0.8),
+          str(np.round(derived[0], 3)))
+    check("FootMR: 移动脚判为离地", bool(derived[:, 2].mean() < 0.2 and derived[:, 3].mean() < 0.2),
+          str(np.round(derived[0], 3)))
+
+    converted = footmr.convert_results(flat, np.zeros((frames, 24, 3)), 30.0)
+    check("FootMR: 无接触字段时回退推导", converted["foot_contact"].shape == (frames, 4))
+    check("FootMR: 根位移取自 transl", converted["root_translation"].shape == (frames, 3))
+
 def main() -> int:
     print("冒烟测试（工程根 %s）" % ROOT)
     for fn in (test_limbs, test_cycle_feet, test_loop_cut, test_period_ceiling,
                test_basis_rule, test_module_split, test_action_meta, test_schema, test_action_index,
-               test_deliver_pack, test_imports, test_motion2mixamo, test_exmr_backend):
+               test_deliver_pack, test_imports, test_motion2mixamo, test_exmr_backend,
+               test_footmr_backend):
         try:
             fn()
         except Exception as exc:            # 单个用例炸了不拦其它用例
