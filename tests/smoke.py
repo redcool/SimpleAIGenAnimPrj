@@ -484,11 +484,75 @@ def test_motion2mixamo() -> None:
         check("未知来源被拒", bool(validate(bad)), str(validate(bad))[:60])
 
 
+
+def test_exmr_backend() -> None:
+    """ExMR 后端：关节映射、脚接触、手指约定（用合成数据，不下载任何权重）。"""
+    print("\n8) 第二后端 ExMR（合成数据）")
+    try:
+        import numpy as np
+        from motion2mixamorig.extractors import exmr
+    except Exception as exc:            # 缺依赖就说清楚，别记成 FAIL
+        print("  [skip] 拿不到 motion2mixamorig.extractors.exmr（%s）" % repr(exc)[:80])
+        return
+
+    try:
+        from motion2mixamorig.extractors import extractor_names
+        check("exmr 已注册", "exmr" in extractor_names(), str(extractor_names()))
+    except Exception as exc:
+        check("exmr 已注册", False, repr(exc)[:80])
+
+    frames = 4
+    joints = np.zeros((frames, 76, 3), dtype=np.float64)
+    joints[:, :, 1] = 1.0
+    joints[:, 0, :] = [0.0, 0.95, 0.0]                      # pelvis
+    joints[:, 7, :] = [0.1, 0.10, 0.0]                      # left ankle
+    for index in (25, 28, 31, 34):                          # left knuckles
+        joints[:, index, :] = [0.2, 1.2, 0.05]
+    for index in (40, 43, 46, 49):                          # right knuckles
+        joints[:, index, :] = [-0.2, 1.2, 0.05]
+    names = list(exmr.SMPLX_JOINT_NAMES) + ["filler_%02d" % i for i in range(76 - len(exmr.SMPLX_JOINT_NAMES))]
+    data = {
+        "joints_global": joints,
+        "joint_names": np.array(names),
+        "static_conf_logits": np.zeros((frames, 6)),
+        "left_hand_pose": np.zeros((frames, 45)),
+        "right_hand_pose": np.zeros((frames, 45)),
+        "smplx_global_transl": np.tile([0.0, 0.95, 0.0], (frames, 1)),
+        "fps": np.float32(30.0),
+    }
+    data["static_conf_logits"][:, :4] = [[4.0, 4.0, -4.0, -4.0]] * frames
+
+    converted = exmr.convert_results(data)
+    check("ExMR: 76 关节 -> 24", converted["joints_3d"].shape == (frames, 24, 3),
+          str(converted["joints_3d"].shape))
+    check("ExMR: pelvis 原样", np.allclose(converted["joints_3d"][:, 0], [0.0, 0.95, 0.0]))
+    check("ExMR: left_ankle 按名字取到", np.allclose(converted["joints_3d"][:, 7], [0.1, 0.10, 0.0]))
+    left_hand = converted["joints_3d"][:, 22]
+    check("ExMR: left_hand 由指根合成", np.allclose(left_hand, [0.2, 1.2, 0.05]), str(np.round(left_hand[0], 3)))
+    contact = converted["foot_contact"]
+    check("ExMR: 脚接触 4 通道", contact.shape == (frames, 4), str(contact.shape))
+    check("ExMR: 脚接触 = sigmoid(logits)",
+          np.allclose(contact[0], [0.982, 0.982, 0.018, 0.018], atol=1e-3), str(np.round(contact[0], 3)))
+    pose = converted["hand_pose"]
+    check("ExMR: 手指旋转 (F,2,15,3,3)", pose.shape == (frames, 2, 15, 3, 3), str(pose.shape))
+    identity = np.einsum("...ji,...jk->...ik", pose[0, 0], pose[0, 0])
+    check("ExMR: 手指矩阵正交", np.allclose(identity, np.eye(3), atol=1e-8))
+    check("ExMR: 根位移透传", np.allclose(converted["root_translation"][0], [0.0, 0.95, 0.0]))
+
+    try:
+        exmr.convert_results({"joint_names": data["joint_names"]})
+    except ValueError:
+        check("ExMR: 缺 joints_global 会报错", True)
+    except Exception as exc:
+        check("ExMR: 缺 joints_global 会报错", False, repr(exc)[:60])
+    else:
+        check("ExMR: 缺 joints_global 会报错", False, "没有抛异常")
+
 def main() -> int:
     print("冒烟测试（工程根 %s）" % ROOT)
     for fn in (test_limbs, test_cycle_feet, test_loop_cut, test_period_ceiling,
                test_basis_rule, test_module_split, test_action_meta, test_schema, test_action_index,
-               test_deliver_pack, test_imports, test_motion2mixamo):
+               test_deliver_pack, test_imports, test_motion2mixamo, test_exmr_backend):
         try:
             fn()
         except Exception as exc:            # 单个用例炸了不拦其它用例

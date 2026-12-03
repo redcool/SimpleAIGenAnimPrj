@@ -458,7 +458,7 @@ python core/action_index.py
 
 - 改完先跑 **冒烟测试**：`bash tests/smoke.sh`（59 项断言，约 8 秒；UniMate 解释器）。
   动了 `Motion2MixamoRig/` 再补跑一遍 m2mr 侧：
-  `AIGenAnimPrj\.venv_m2mr\Scripts\python.exe tests/smoke.py`（79 项，含第 7 节动补断言）。
+  `AIGenAnimPrj\.venv_m2mr\Scripts\python.exe tests/smoke.py`（90 项，含第 7/8 节动补与 ExMR 断言）。
   再跑 `AIGenAnimPrj\.venv_m2mr\Scripts\python.exe tests/slow.py`（8 项指标基线：腿抖/足扭/切换顿挫/
   手指/穿模/落地，不跑推理；数字漂了就说明改动有副作用，见 §11.7）。
   覆盖：关节识别、循环检测（合成周期数据）、静止保护、切循环语义、模块边界、
@@ -608,7 +608,7 @@ Set-Location 'H:\aiworks\motionPrj\Motion2MixamoRig_fork'
 ### 11.7 测试（改完必跑）
 
 ```powershell
-$py tests\smoke.py        # 79 项，含第 7 节动补断言，约 10 秒
+$py tests\smoke.py        # 90 项，含第 7 节动补 + 第 8 节 ExMR 映射断言，约 10 秒
 $py tests\slow.py         # 8 项指标基线（腿抖/足扭/切换顿挫/手指/穿模/落地），不跑推理
 bash tests/smoke.sh        # UniMate 侧 59 项；动补那节会 [skip]
 ```
@@ -630,3 +630,36 @@ outputs/video_cap/<cap_*>/
 ```
 
 契约唯一出处是 `core/action_schema.py`；`action_index.py` 会把它和模型/库的动作排在同一张表里。
+
+### 11.9 第二后端：ExMR（可选，默认关闭）
+
+动补默认走 GVHMR。要更强的手指/脚接触时，可以换成 **ExMR**——它是 GVHMR 的扩展
+(FootMR 精修脚、HandMR 精修手)，输出 76 个 SMPL-X 关节 + 静态概率 + MANO 手指姿态。
+
+**为什么能做进来**：`motion2mixamorig/extractors/base.py` 定义了 `MotionExtractor` 协议
+(输出 24 个 SMPL 关节、Y-up、米、连续世界系)，ExMR 的 `results.npz` 天生对得上；
+手指是 MANO 约定，直接复用已有的 `hand_retarget`。所以**加后端 = 加一个映射模块**。
+
+| 项 | 约定 |
+|---|---|
+| 代码 | `Motion2MixamoRig_fork/motion2mixamorig/extractors/exmr.py`（在 fork 里） |
+| 开关 | `M2MR_EXMR_REPO`（含 `tools/demo.py` 的 checkout）+ `M2MR_EXMR_PYTHON` |
+| 其它 | `M2MR_EXMR_MODE`(fast/balanced/accurate)、`M2MR_EXMR_STATIC`(1=静态机位)、`M2MR_EXMR_SNAP` |
+| 默认 | 不设 = 不启用；`--set-extractor gvhmr` 仍是默认 |
+| 关节映射 | 24 个 SMPL 名按**名字**取；SMPL-X 没有 hand 关节，用四个指根均值合成 |
+| 脚接触 | `static_conf_logits[:, :4]` → sigmoid → (F,4)，正是脚锁要的四通道 |
+| 手指 | `left/right_hand_pose (L,45)` → (F,2,15,3,3)，复用 `hand_retarget` |
+
+启用步骤（**只有人能做**，agent 不代做）：
+
+1. HuggingFace 上申请 **SAM 3D Body** 的访问（gated，人工审批）；
+2. 在 WSL2 里按 ExMR 的 `docs/INSTALL.md` 建环境（py3.12 + torch 2.8 cu128，约 8 GB 显存）；
+3. 在 `config.env` 写 `M2MR_EXMR_REPO` / `M2MR_EXMR_PYTHON`；
+4. `motion2mixamo_command.py doctor --set-extractor exmr` 看四项检查（SAM 3D Body 那行为
+   红是正常的，直到权重就位）；
+5. 跑一条：`run --set-extractor exmr --video … --rig …`，产物与 GVHMR 完全同构
+   (骨架 / 脚接触 / 手指 / 落地 / 三个平滑旋钮全都能用)。
+
+尚未完成的（Stage 1）：用真实素材对比 ExMR 与 GVHMR 的手指与脚接触；
+合成数据已经验证映射与契约，缺的只是权重与环境。
+

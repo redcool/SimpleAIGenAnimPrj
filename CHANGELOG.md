@@ -3,6 +3,25 @@
 版本号规则（见 Agent工作纪律.md 第 6 条）：
 x 世代版本（人手）、y 大版本（人手）、z 大功能（agent 可动）、w 小改动（agent 可动）。
 
+## 1.0.7.9
+
+动补第二后端 **ExMR** 进入工程（Stage 0：接口与映射先立住，不依赖 gated 权重）。
+
+- fork 新增 `motion2mixamorig/extractors/exmr.py`：实现既有 `MotionExtractor` 协议，
+  跑一个 ExMR checkout（`M2MR_EXMR_REPO` / `M2MR_EXMR_PYTHON`，Windows 上自动拼 `wsl -e`）
+  并把它的 `results.npz` 映射到共享骨架契约：
+  · 76 个 SMPL-X 关节 → 24 个 SMPL 关节（按名字取；SMPL-X 无 hand 关节，用四个指根均值合成）；
+  · `static_conf_logits[:, :4]` → sigmoid → (F,4) 脚接触，正是脚锁读的四通道；
+  · `left/right_hand_pose (L,45)` → (F,2,15,3,3) 旋转矩阵，MANO 平手模板约定，复用 `hand_retarget`；
+  · `smplx_global_transl` → 根位移；`--snap_to_ground` / `--mode` / `-s` 都有开关。
+- `convert_results()` 是**纯函数**：冒烟测试用合成数据验证映射与契约，**不需要下载任何权重**。
+  冒烟从 79 项增至 **90 项**（新增第 8 节 11 条断言）。
+- `doctor --set-extractor exmr` 会报四项：ExMR checkout / SMPL-X / MANO / SAM 3D Body 权重
+  （最后一项在权重就位前恒为红，属预期）。
+- ExMR 侧未做：真实素材对比（等 SAM 3D Body 审批 + WSL 环境）；`docs/动补操作手册.md` 的启用章节。
+- 按你的决定，上一轮的 RGB MoCap 脚手架已移除（`.trash/rgbmocap_scaffold_20261203`），
+  `config.example.env` 的开关改成 ExMR 那一组。
+
 ## 1.0.7.8
 
 把外部规则（`H:\ai_works\SimpleMcpServer\docsRules\`）落到工程里。
