@@ -3,6 +3,24 @@
 版本号规则（见 Agent工作纪律.md 第 6 条）：
 x 世代版本（人手）、y 大版本（人手）、z 大功能（agent 可动）、w 小改动（agent 可动）。
 
+## 1.0.7.12
+
+FootMR 第二后端**首次真跑通**（WSL2 + RTX 5090），并把结果记进文档。
+
+- 环境：conda `footmr`(py3.10) + 本地 wheel `torch 2.7.0+cu128`（它钉的 2.3+cu121 在 5090 上跑不了），
+  CUDA 运行时库从 UniMate 环境软链（省 2.5 GB 下载）；pytorch3d 编 **CPU 版**——
+  模型路径只用 `pytorch3d.transforms`，渲染才需要 CUDA，而我们的运行器不渲染。
+- 新增 `footmr_runner.py` 的三处兼容：`wis3d` 空壳（避免 cherrypy 依赖链）、
+  放宽 torch≥2.6 的 `weights_only` 默认值（ultralytics 8.2.42 没跟上）、`chdir` 到仓库根
+  （它内部大量相对路径）。
+- 适配器修了 6 处：contact 从 `net_outputs/static_conf_logits` 取并 squeeze、
+  WSL 路径渲染/存在性检查、`wsl -e` 时不传 Windows cwd、`export_gvhmr_env()`、
+  手指在后端不支持时降级为提示（`M2MR_FOOTMR_HANDS=1` 才尝试）。
+- **实测**（test1_fingers 366 帧）：脚锁修正 **4.4/15.4 cm**（GVHMR 6.9/18.9）、
+  **挪髋 0 帧**（GVHMR 27 帧）、预处理 62 s + 推理 ~40 s。
+- 已知限制：FootMR 会清掉预处理缓存，HaMeR 拿不到 `bbx.pt`，所以**该后端只出身体+脚**；
+  手指仍走 GVHMR 后端。
+
 ## 1.0.7.11
 
 FootMR 接入补齐「不渲染」这条路，并为 WSL 环境做准备。
@@ -766,12 +784,3 @@ Tiger / Horse 的循环问题：按用户要求只走生成路线（多采 + 加
 - `scripts/unimate-pipeline.sh` 一条龙：体检 → 超标才精简 → rig_preprocess → 采样 → 导出。
   目标关节数按权重自动定（人体专用权重固定 22，通用权重默认 71）。
 - `scripts/unimate-loop.sh` 循环化，两条路线：
-  - 后处理：起点与周期一起搜，剪切 + 接缝淡化（走/跑接缝 0.62~1.10）；
-  - 模型闭环 `--close`：末 2 帧钉成首帧 + 速度外推，替换式采样重算中间（待机 1.36~2.21）。
-- `tools/flatten_root.py` 拉平根位移，动作变原地。
-- `tools/bundle_unity.py` 打包 Unity 目录：角色 FBX + `anim/<类别>_<序号>.fbx` + 带循环质量表的说明。
-
-### 与上游的接口
-
-- 只依赖 UniMate 的公开模块 + `sample.py` 的几个私有辅助函数，全部封装在
-  `tools/unimate_api.py`；验证过的 commit 记在 `unimate_version.txt`，启动时不一致会警告。

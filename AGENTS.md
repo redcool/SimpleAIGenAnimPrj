@@ -666,7 +666,27 @@ outputs/video_cap/<cap_*>/
    这个运行器复用它的预处理与推理、跳过渲染，**不用再申请 SMPL**。
 6. `run --set-extractor footmr --video … --rig … --detect-hands`，产物与 GVHMR 完全同构。
 
-**还没验证的（Stage 1）**：FootMR 只是把 demo 跑通就够了吗——它的 `hmr4d_results.pt` 里
+### 11.9.1 实测（2026-12-11，test1_fingers 366 帧，WSL2 + RTX 5090）
+
+| 指标 | GVHMR（我们的 v3） | **FootMR** |
+|---|---|---|
+| 脚锁修正 均值 / 最大 | 6.9 cm / 18.9 cm | **4.4 cm / 15.4 cm** |
+| 脚锁需要挪髋的帧 | 27 帧 | **0 帧** |
+| 提取耗时 | 抽取 213 s + 复跑 17 s | 预处理 62 s + 推理 ~40 s |
+| 手指 | HaMeR（`--detect-hands`） | **暂不可用**（见下） |
+
+脚部结论：**FootMR 的接触与轨迹明显更稳**——同样素材，修正量更小，且完全不需要靠挪髋去够。
+
+**手指的限制（已知）**：FootMR 跑完会清掉预处理缓存，HaMeR 需要的 `bbx.pt` 可能不在，
+所以这个后端**只出身体+脚**；要手指仍走 GVHMR 后端（`--set-extractor gvhmr --detect-hands`）。
+以后要补，可以在 runner 里保留预处理缓存，或给 HaMeR 单独做一遍检测。
+
+**环境坑（都踩过）**：torch 必须 cu128（它的 requirements 钉 2.3+cu121，5090 跑不了）；
+pytorch3d 用 CPU 版即可（模型路径只用 `pytorch3d.transforms`）；`yacs`/`pycolmap`/`wis3d`/
+`transforms3d`/`av==13` 需要单独装（WSL 里 pypi 不通时，在 Windows 下载 wheel 再装）；
+`wis3d` 用空壳顶掉，避免拖进 cherrypy 依赖链；torch≥2.6 的 `weights_only` 默认值要放宽。
+
+**还没验证的（Stage 1）**：它的 `hmr4d_results.pt` 里
 contact 字段名按 hmr4d 惯例猜了 5 种（`foot_contact` / `pred_contact` / `contact` /
 `static_conf_logits` / `contacts`），**首次真跑后要按实际 key 对齐**；没有 contact 时走速度推导，
 这条路径已经在冒烟里用合成数据测过（静止脚 0.84、移动脚 0）。

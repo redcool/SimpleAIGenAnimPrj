@@ -17,10 +17,58 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import logging
+import os
 import sys
 from pathlib import Path
 
 LOGGER = logging.getLogger("footmr.runner")
+
+
+def stub_visualization_modules() -> None:
+    """给 wis3d 一个空壳：它只用于交互查看，导入却会拖进 cherrypy 一整串依赖。
+
+    我们的运行器不渲染也不开浏览器，`get_colors_by_conf` 这类函数根本不用 Wis3D，
+    所以在这里把模块顶掉，比装一条可视化依赖链干净。
+    """
+    import types
+
+    if "wis3d" in sys.modules:
+        return
+
+    module = types.ModuleType("wis3d")
+
+    class Wis3D:
+        """空壳：任何 add_* 调用都忽略。"""
+
+        def __init__(self, *args, **kwargs) -> None:
+            self.args = args
+            self.kwargs = kwargs
+
+        def __getattr__(self, name: str):
+            def _ignore(*args, **kwargs):
+                return None
+
+            return _ignore
+
+    module.Wis3D = Wis3D
+    sys.modules["wis3d"] = module
+
+
+def relax_torch_load_default() -> None:
+    """torch>=2.6 把 torch.load 的默认值改成 weights_only=True，
+
+    而 ultralytics 8.2.42 加载 YOLO 权重时没传这个参数，于是直接抛
+    UnpicklingError。我们的权重都是本机下载的可信文件，这里把默认值改回 False。
+    """
+    import torch
+
+    original = torch.load
+
+    def load(*args, **kwargs):
+        kwargs.setdefault("weights_only", False)
+        return original(*args, **kwargs)
+
+    torch.load = load
 
 
 def load_demo_module(repo: Path):
@@ -50,6 +98,23 @@ def build_argv(arguments: argparse.Namespace) -> list[str]:
     return argv
 
 
+def export_hands_cache(target: Path, footmr_cache: Path) -> None:
+    """把 HaMeR 需要的三个文件摆到 target（Windows 侧能读的路径上）。"""
+    import shutil
+
+    target.mkdir(parents=True, exist_ok=True)
+    (target / "preprocess").mkdir(parents=True, exist_ok=True)
+    pairs = (
+        (footmr_cache / "0_input_video.mp4", target / "0_input_video.mp4"),
+        (footmr_cache / "preprocess" / "vitpose.pt", target / "vitpose.pt"),
+        (footmr_cache / "preprocess" / "bbx.pt", target / "preprocess" / "bbx.pt"),
+    )
+    for source, destination in pairs:
+        if source.is_file():
+            shutil.copy2(source, destination)
+    LOGGER.info("手部缓存已就绪 %s", target)
+
+
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="[%(name)s] %(message)s", stream=sys.stdout)
     parser = argparse.ArgumentParser(description="FootMR 无渲染运行器")
@@ -60,9 +125,12 @@ def main() -> int:
     parser.add_argument("--use-sapiens", action="store_true")
     parser.add_argument("--no-postproc", action="store_true")
     parser.add_argument("--focal-mm", type=int, default=None)
+    parser.add_argument("--hands-cache", default=None)
     arguments = parser.parse_args()
 
     repo = Path(arguments.repo).resolve()
+    # FootMR 内部大量使用相对路径（inputs/checkpoints/...），必须在仓库根下运行。
+    os.chdir(repo)
     if str(repo) not in sys.path:
         sys.path.insert(0, str(repo))
     sys.argv = build_argv(arguments)
@@ -73,6 +141,8 @@ def main() -> int:
     from hmr4d.utils.net_utils import detach_to_cpu
     import hydra
 
+    stub_visualization_modules()
+    relax_torch_load_default()
     demo = load_demo_module(repo)
     cfg = demo.parse_args_to_cfg()
     paths = cfg.paths
@@ -82,6 +152,8 @@ def main() -> int:
     data = demo.load_data_dict(cfg)
 
     results_path = Path(paths.hmr4d_results)
+    if arguments.hands_cache and results_path.is_file():
+        export_hands_cache(Path(arguments.hands_cache), results_path.parent)
     if results_path.is_file():
         LOGGER.info("已有结果，跳过推理：%s", results_path)
         return 0
@@ -95,6 +167,8 @@ def main() -> int:
     results_path.parent.mkdir(parents=True, exist_ok=True)
     torch.save(prediction, results_path)
     LOGGER.info("写出 %s", results_path)
+    if arguments.hands_cache:
+        export_hands_cache(Path(arguments.hands_cache), results_path.parent)
     return 0
 
 
