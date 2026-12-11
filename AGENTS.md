@@ -212,6 +212,11 @@ rest pose 躺倒或倒置（加 `--rest_rotation x180` 摆正）、训练里稀�
 | AccuRig / Meshy / Tripo | 人形、四足 | 视工具输出，先跑 `unimate-inspect.sh` 看关节数 |
 | 手工绑定 | 蛇、虫、花等特殊体形 | 目前没有可靠的全自动方案 |
 
+**自动绑定的路线已在评估**：参考 GameFactory-3A 的 `vibe_motion`（agent 写参数化骨架配置，
+确定性执行器做绑定/蒙皮/求解，产出 BVH/GLB + 可核对的报告）。
+结论与验证步骤见 [`docs/自动绑定路线评估.md`](docs/自动绑定路线评估.md)——**尚未接入**，
+当前仍按本节的外部工具流程走。
+
 **四足特别提醒**：前腿按手臂标签（`Shoulder` / `Upper Arm` / `Forearm` / `Hand`），
 后腿按腿标签（`Thigh` / `Shin` / `Foot` / `Toe`），朝向对仍取左右大腿。
 完整规范在 UniMate 的 `data_process/rig_preprocess/AGENTS.md`，改标签前先读它。
@@ -635,7 +640,7 @@ outputs/video_cap/<cap_*>/
 
 动补默认走 GVHMR。要更好的**脚部与脚接触**时，用 **FootMR**（3DV 2026，ExMR 的脚部那半边）：
 它只需要公开权重（GVHMR checkpoints + FootMR ckpt + YOLO，可选 Sapiens），**没有任何 gated 模型**。
-手指继续用我们已有的 HaMeR，所以「脚 + 手」两半都能拿到，不依赖 Meta 的审批。
+**但它只出身体+脚**：要手指仍走 GVHMR 后端的 HaMeR（`--set-extractor gvhmr --detect-hands`）。
 
 **ExMR 暂缓**：它把手部也做了（HandMR），但强依赖 Meta 的 **SAM 3D Body**（gated）；
 连带的后果不只是我们自己等审批——**别人用我们的库也要去申请**，这是分发层面的硬伤。
@@ -653,7 +658,7 @@ outputs/video_cap/<cap_*>/
 | gated 权重 | **没有**（GVHMR ckpt + 它自己的 ckpt + YOLO，全公开） | **SAM 3D Body（Meta，人工审批）** |
 | 输入产物 | `hmr4d_results.pt`(`smpl_params_global`) | `results.npz`(76 关节) |
 | 脚接触 | 优先取模型里的 contact；没有就按**世界速度**推（静止=着地） | `static_conf_logits[:, :4]` → sigmoid |
-| 手指 | 走我们既有的 HaMeR（`--detect-hands`） | 它自带 HandMR（`hand_pose` 45 → 复用 `hand_retarget`） |
+| 手指 | **不产出**（只出身体+脚；要手指走 GVHMR 后端） | 它自带 HandMR（`hand_pose` 45 → 复用 `hand_retarget`） |
 
 启用 FootMR（**只有人能做安装这一步**）：
 
@@ -686,8 +691,7 @@ pytorch3d 用 CPU 版即可（模型路径只用 `pytorch3d.transforms`）；`ya
 `transforms3d`/`av==13` 需要单独装（WSL 里 pypi 不通时，在 Windows 下载 wheel 再装）；
 `wis3d` 用空壳顶掉，避免拖进 cherrypy 依赖链；torch≥2.6 的 `weights_only` 默认值要放宽。
 
-**还没验证的（Stage 1）**：它的 `hmr4d_results.pt` 里
-contact 字段名按 hmr4d 惯例猜了 5 种（`foot_contact` / `pred_contact` / `contact` /
-`static_conf_logits` / `contacts`），**首次真跑后要按实际 key 对齐**；没有 contact 时走速度推导，
-这条路径已经在冒烟里用合成数据测过（静止脚 0.84、移动脚 0）。
+**contact 字段已对齐**（2026-12-11）：它的六通道静态 logits 在 `net_outputs/static_conf_logits`，
+形状 `(1, frames, 6)`；适配器取前四通道 + `squeeze` + sigmoid，正是脚锁要的 (F,4)。
+字段缺失时回退「按世界速度推」，这条路径在冒烟里用合成数据测过（静止脚 0.84、移动脚 0）。
 

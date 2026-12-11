@@ -3,6 +3,22 @@
 版本号规则（见 Agent工作纪律.md 第 6 条）：
 x 世代版本（人手）、y 大版本（人手）、z 大功能（agent 可动）、w 小改动（agent 可动）。
 
+## 1.0.7.13
+
+文档一致性审核 + 自动绑定路线评估。
+
+- 新增 `docs/自动绑定路线评估.md`：拆解 GameFactory-3A 的 `vibe_motion`
+  （参数化骨架/动作 JSON + 确定性执行器 + `rig_report`/`skin_report`/`vibe_report`），
+  给三条路线（自研最小 auto_rig / 引入它的执行器 / 云绑定兜底）与三步验证顺序；
+  AGENTS §5.4 加了指向，明确写着「尚未接入」。
+- 修三处文档与实现不一致：
+  · AGENTS §11.9 原称 FootMR 能出「脚+手」，实际只出身体+脚（HaMeR 拿不到 bbx.pt）→ 已改；
+  · 同一节的「contact 字段待对齐」已过期 → 改为实测到的 `net_outputs/static_conf_logits`；
+  · `docs/第一版封版说明.md` 里的冒烟 79 项 → 标注「封版时 79，现已 102」。
+- `docs/动补操作手册.md` 新增 **§6.5 第二后端 FootMR**：启用步骤、实测数字、
+  手指限制、6 条环境坑（torch cu128 / pytorch3d CPU 版 / yacs·pycolmap·wis3d / av==13 / weights_only / 相对路径）。
+- `README.md` 补一行：脚不稳时可换 `--set-extractor footmr`（附实测与限制）。
+
 ## 1.0.7.12
 
 FootMR 第二后端**首次真跑通**（WSL2 + RTX 5090），并把结果记进文档。
@@ -759,28 +775,3 @@ Tiger / Horse 的循环问题：按用户要求只走生成路线（多采 + 加
 - 历史 `manifest.json` / 报告里的路径批量改写到新位置（16 个文件），已有产物不用重新采样。
 - 新增 `scripts/install_blender_shim.sh`：UniMate 的导出脚本写死调用 `blender`，
   这个脚本把调用接到 pip 的 bpy 上（没有装 Blender 也能导出）。
-- 新增 `AGENTS.md`：权重 / 数据集下载方式、产物结构、硬约束、排错速查。
-- 修：`setup.sh` 的版本校验把注释行当成了 commit。
-
-## 1.0.0.2
-
-- 修：流水线的 rig / 采样目录改成绝对路径。原来打印相对路径，用户换个
-  工作目录再跑下一步就会解析错（`abs_path` 是按当前目录解析的）。
-
-## 1.0.0.1
-
-- 文档迁移：`docs/快速上手.md` 里的脚本路径改到 `scripts/`，顶部加了迁移说明。
-- 无代码改动。
-
-## 1.0.0.0
-
-首个版本。把此前散落在 UniMate 仓库里的工具拆成独立工程，UniMate 只作只读依赖。
-
-### 功能
-
-- `scripts/unimate-inspect.sh` 骨架体检：关节数、层级、蒙皮权重覆盖、动画数量。
-- `scripts/unimate-simplify.sh` 骨架精简：按 Mixamo 22 根核心骨或自定义正则删骨，
-  并把被删骨的蒙皮权重并入最近的保留祖先（实测 X Bot 65→22，0 个顶点失去权重）。
-- `scripts/unimate-pipeline.sh` 一条龙：体检 → 超标才精简 → rig_preprocess → 采样 → 导出。
-  目标关节数按权重自动定（人体专用权重固定 22，通用权重默认 71）。
-- `scripts/unimate-loop.sh` 循环化，两条路线：
