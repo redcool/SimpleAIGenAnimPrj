@@ -117,16 +117,119 @@ def import_mesh(path: Path) -> list:
 
 def measure(mesh) -> dict:
     """世界坐标包围盒与主轴；四足用最长水平轴当前后向。"""
-    coords = np.array([mesh.matrix_world @ v.co for v in mesh.data.vertices])
+    coords = np.array([mesh.matrix_world @ v.co for v in mesh.data.vertices]).reshape(-1, 3)
     low, high = coords.min(axis=0), coords.max(axis=0)
     size = high - low
     axis = int(np.argmax(size[:2])) if size[0] >= size[1] else 1
     return {"low": low, "high": high, "size": size, "axis": axis,
-            "height": float(size[2]), "length": float(size[axis])}
+            "height": float(size[2]), "length": float(size[axis]), "coords": coords}
 
 
-def build_armature(name: str, kind: str, box: dict):
-    """按比例模板建骨架，并贴着包围盒缩放/居中。"""
+def quadrant_legs(coords, up: int, horizontal: tuple) -> dict:
+    """在最低 8% 的切片里按左右/前后四分，取每象限质心当腿的落点。
+
+    固定比例偏移在异形/非标准比例的模型上会落空（alpaca 的左腿就只分到 1-2 个顶点），
+    所以腿的位置必须从网格自己量出来。
+    """
+    fwd, lat = horizontal
+    values = coords[:, up]
+    low, high = values.min(), values.max()
+    feet = None
+    coords = np.asarray(coords).reshape(-1, 3)
+    for fraction in (0.08, 0.15, 0.25, 0.35):
+        cut = low + (high - low) * fraction
+        candidate = coords[values <= cut]
+        if len(candidate) >= 64:
+            feet = candidate
+            break
+    if feet is None:
+        return {}
+    mid_f = float(np.median(feet[:, fwd]))
+    mid_l = float(np.median(feet[:, lat]))
+    quadrants = {}
+    for name, (f_front, l_left) in {
+        "left_front": (True, True), "right_front": (True, False),
+        "left_hind": (False, True), "right_hind": (False, False),
+    }.items():
+        mask = ((feet[:, fwd] >= mid_f) if f_front else (feet[:, fwd] < mid_f))
+        mask &= ((feet[:, lat] >= mid_l) if l_left else (feet[:, lat] < mid_l))
+        cluster = feet[mask]
+        if len(cluster) < 4:
+            continue
+        quadrants[name] = {"center": cluster.mean(axis=0), "count": len(cluster)}
+    return quadrants
+
+
+def quadruped_bones_from_mesh(coords) -> list:
+    """四足：腿的位置从最低切片量出来，身体的几节按腿的中线插值。
+
+    返回与 QUADRUPED_BONES 同格式的 (名字, 父级, head, tail) 列表，坐标是世界坐标。
+    """
+    ground = float(coords[:, 2].min())
+    top = float(coords[:, 2].max())
+    height = max(top - ground, 1e-6)
+    fwd, lat = (0, 1) if np.ptp(coords[:, 1]) >= np.ptp(coords[:, 0]) else (1, 0)
+    legs = quadrant_legs(coords, 2, (fwd, lat))
+    if len(legs) < 4:
+        LOGGER.warning("只识别到 %d 条腿，退回比例模板", len(legs))
+        return None
+
+    def point(leg, ratio):
+        center = leg["center"]
+        return (float(center[0]), float(center[1]), ground + height * ratio)
+
+    def along(a, b, ratio):
+        return tuple(float(a[i] + (b[i] - a[i]) * ratio) for i in range(3))
+
+    body = 0.58
+    hip_z = ground + height * body
+    front_mid = [legs[n]["center"] for n in ("left_front", "right_front")]
+    hind_mid = [legs[n]["center"] for n in ("left_hind", "right_hind")]
+    front_xy = tuple(float(np.mean([p[i] for p in front_mid])) for i in range(2))
+    hind_xy = tuple(float(np.mean([p[i] for p in hind_mid])) for i in range(2))
+    center_xy = tuple((front_xy[i] + hind_xy[i]) / 2 for i in range(2))
+    span = max(abs(front_xy[fwd] - hind_xy[fwd]), 1e-6)
+
+    chest = (front_xy[0], front_xy[1], hip_z + height * 0.03)
+    hips = (hind_xy[0], hind_xy[1], hip_z)
+    neck_end = (front_xy[0] + (front_xy[0] - center_xy[0]) * 0.18,
+                front_xy[1] + (front_xy[1] - center_xy[1]) * 0.18,
+                hip_z + height * 0.18)
+    head_end = (neck_end[0] + (front_xy[0] - center_xy[0]) * 0.30,
+                neck_end[1] + (front_xy[1] - center_xy[1]) * 0.30,
+                neck_end[2] + height * 0.05)
+    tail_end = (hips[0] - (front_xy[0] - center_xy[0]) * 0.35,
+                hips[1] - (front_xy[1] - center_xy[1]) * 0.35,
+                hip_z - height * 0.05)
+
+    bones = [
+        ("root", None, center_xy + (hip_z,), chest),
+        ("spine", "root", hips, chest),
+        ("chest", "spine", chest, along(chest, neck_end, 0.35)),
+        ("neck", "chest", along(chest, neck_end, 0.35), neck_end),
+        ("head", "neck", neck_end, head_end),
+        ("tail", "spine", hips, tail_end),
+    ]
+    for side, prefix in (("left", "left"), ("right", "right")):
+        for part, bone_prefix in (("front", "front"), ("hind", "hind")):
+            leg = legs[f"{side}_{part}"]
+            hip_pt = point(leg, body)
+            # 膝/踝按**腿长**的比例，不按全身高度：矮腿动物（羊驼）腿只占身高的四成，
+            # 用全身比例会把膝踝塞进躯体里，下肢几乎分不到顶点。
+            knee_pt = point(leg, body * 0.55)
+            ankle_pt = point(leg, body * 0.15)
+            toe_pt = point(leg, body * 0.02)
+            toe_pt = (toe_pt[0] + (front_xy[0] - hind_xy[0]) * 0.02,
+                      toe_pt[1] + (front_xy[1] - hind_xy[1]) * 0.02, toe_pt[2])
+            parent = "chest" if part == "front" else "spine"
+            bones.append((f"{bone_prefix}_{side}_upper", parent, hip_pt, knee_pt))
+            bones.append((f"{bone_prefix}_{side}_lower", f"{bone_prefix}_{side}_upper", knee_pt, ankle_pt))
+            bones.append((f"{bone_prefix}_{side}_foot", f"{bone_prefix}_{side}_lower", ankle_pt, toe_pt))
+    return bones
+
+
+def build_armature(name: str, kind: str, box: dict, coords=None):
+    """按模板建骨：四足优先贴合网格量出来的腿，否则用比例表。"""
     arm_data = bpy.data.armatures.new(name + "_arm")
     arm = bpy.data.objects.new(name + "_arm", arm_data)
     bpy.context.collection.objects.link(arm)
@@ -134,6 +237,20 @@ def build_armature(name: str, kind: str, box: dict):
     bpy.ops.object.mode_set(mode="EDIT")
 
     table = HUMANOID_BONES if kind == "humanoid" else QUADRUPED_BONES
+    created_bones = {}
+    dynamic = quadruped_bones_from_mesh(coords) if (kind == "quadruped" and coords is not None) else None
+    if dynamic:
+        table = dynamic
+        for bone_name, parent, head, tail in table:
+            bone = arm_data.edit_bones.new(bone_name)
+            bone.head = Vector(head)
+            bone.tail = Vector(tail)
+            if parent:
+                bone.parent = created_bones.get(parent)
+                bone.use_connect = False
+            created_bones[bone_name] = bone
+        bpy.ops.object.mode_set(mode="OBJECT")
+        return arm
     height = box["height"]
     length = box["length"]
     center = (box["low"] + box["high"]) / 2.0
@@ -351,7 +468,7 @@ def main() -> int:
     box = measure(mesh)
     LOGGER.info("网格：%d 顶点，高 %.3f，长 %.3f", len(mesh.data.vertices), box["height"], box["length"])
 
-    arm = build_armature(name, args.kind, box)
+    arm = build_armature(name, args.kind, box, coords=box["coords"])
     method = bind(mesh, arm)
     gates = weight_gates(mesh)
     gates.update(bend_gate(mesh, arm))
