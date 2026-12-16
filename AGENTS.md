@@ -704,3 +704,12 @@ pytorch3d 用 CPU 版即可（模型路径只用 `pytorch3d.transforms`）；`ya
 形状 `(1, frames, 6)`；适配器取前四通道 + `squeeze` + sigmoid，正是脚锁要的 (F,4)。
 字段缺失时回退「按世界速度推」，这条路径在冒烟里用合成数据测过（静止脚 0.84、移动脚 0）。
 
+### 11.10 手部与面部（开发计划，尚未实现）
+
+现状：手指只有 GVHMR 后端的 HaMeR；**面部完全没有**。计划见
+[`docs/手部与面部开发计划.md`](docs/手部与面部开发计划.md)。要点：
+
+- 面部用 **MediaPipe Face Landmarker**（Apache 2.0，478 点 + 52 个 ARKit 风格 blendshape，CPU 可跑）；
+- RGBMocap 的 Track Face 本来就基于它；
+- **不采用 ViDiHand2**（仓库/HF 模型卡未见许可声明，且是 5B 扩散模型）；双手改走：
+  补 FootMR 的手指（保留预处理缓存）+ MediaPipe Hand Landmarker（Apache 2.0）检测框喂 HaMeR 或 21 点求解。

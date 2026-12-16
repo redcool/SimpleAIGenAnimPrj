@@ -3,6 +3,20 @@
 版本号规则（见 Agent工作纪律.md 第 6 条）：
 x 世代版本（人手）、y 大版本（人手）、z 大功能（agent 可动）、w 小改动（agent 可动）。
 
+## 1.0.7.17
+
+手部与面部：查清许可后写进开发计划（ViDiHand2 不用，面部/双手换开源替代）。
+
+- 许可核查（2026-12-16）：
+  · RGBMocap 的 **Track Face = MediaPipe Face Landmarker**（Apache 2.0，pip wheel + `face_landmarker.task`，
+    CPU 可跑，478 点 + 52 个 ARKit 风格 blendshape）→ **采用**；
+  · **ViDiHand2**：仓库 `NTUYWANG103/ViDiHand` 未见 LICENSE、HF `WANG-XIXI/ViDiHand` 未声明许可，
+    且是 5B 视频扩散（10.8 GB，依赖 Wan2.2-Fun）→ **不采用**；
+  · HaMeR 代码 MIT（LCENSE.md，UC Regents），依赖 MANO（已有授权）→ 保留主路径；
+  · MediaPipe Hand Landmarker（Apache 2.0）做检测/第一人称备选；WiLoR 备选（依赖 MANO）。
+- 新增 `docs/手部与面部开发计划.md`：目标、现状、许可表、方案、里程碑（M1 面部 → M5 回归）。
+- AGENTS 增 §11.10 指向该计划，明确「尚未实现」。
+
 ## 1.0.7.16
 
 自动绑定原型 `tools/blender/auto_rig.py` 修完实测暴露的问题，**三个人物资产都过闸门**。
@@ -754,18 +768,3 @@ Tiger / Horse 的循环问题：按用户要求只走生成路线（多采 + 加
 - `scripts/_env.sh` 的 abs_path 依次在 当前目录 / 工程根 / 工程上一级 查找，
   这样 Arts/ 这类放在工程外的素材也能直接传相对路径。
 - `docs/动作能力清单.md` 新增第 5 节：能不能靠继续训练补上 ——
-  加 Mixamo 数据没用（已在训练集里）；表示层限制（整圈翻转）加多少数据都学不会，
-  必须改特征并重训；真正划算的是稀有但可表示的类别（手势、爬行）做微调。
-
-## 1.0.0.7
-
-- 新增 `docs/动作能力清单.md`：基于 UniML3D 全部 13,769 条 caption 统计出 16 个类别及占比，
-  给出「>5% 稳 / 1~5% 多采 / <1% 边缘 / 查不到没学过」的判定线，
-  以及做不到时的处理办法（多采 / 程序补 / 外部库 / 手工）。
-- 新增 `tools/caption_stats.py`：复现上述统计，可 `--grep` 查单个动作。
-- 查清翻滚的结构性原因：根朝向由关节位置的水平投影算出（只含偏航），
-  根骨旋转又被朝向四元数顶替，所以整圈翻转在表示层不可表达
-  —— 数据里有 191 条 roll/flip 也生成不出来，与实测「根骨偏转 ≤26°」一致。
-- AGENTS.md 新增 5.7：先查分布再动手。
-
-## 1.0.0.6
