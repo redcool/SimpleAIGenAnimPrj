@@ -704,12 +704,19 @@ pytorch3d 用 CPU 版即可（模型路径只用 `pytorch3d.transforms`）；`ya
 形状 `(1, frames, 6)`；适配器取前四通道 + `squeeze` + sigmoid，正是脚锁要的 (F,4)。
 字段缺失时回退「按世界速度推」，这条路径在冒烟里用合成数据测过（静止脚 0.84、移动脚 0）。
 
-### 11.10 手部与面部（开发计划，尚未实现）
+### 11.10 手部与面部（面部 M1 已可用；双手仍是计划）
 
-现状：手指只有 GVHMR 后端的 HaMeR；**面部完全没有**。计划见
-[`docs/手部与面部开发计划.md`](docs/手部与面部开发计划.md)。要点：
+计划见 [`docs/手部与面部开发计划.md`](docs/手部与面部开发计划.md)。
 
-- 面部用 **MediaPipe Face Landmarker**（Apache 2.0，478 点 + 52 个 ARKit 风格 blendshape，CPU 可跑）；
-- RGBMocap 的 Track Face 本来就基于它；
-- **不采用 ViDiHand2**（仓库/HF 模型卡未见许可声明，且是 5B 扩散模型）；双手改走：
+- **面部（可用）**：`Motion2MixamoRig/tools/face_capture.py`，依赖 `mediapipe`（已装 `.venv_m2mr`）+
+  `assets/weights/mediapipe/face_landmarker.task`（缺则自动下载）。输出 `face_blendshapes.npy/csv`（52 个
+  ARKit 风格系数）、`face_landmarks.npy`（478 点）、`face_head_pose.npy`、`face_presence.npy`；默认输出
+  `outputs/video_cap/<视频名>_face/`。
+  ```powershell
+  & $py Motion2MixamoRig\tools\face_capture.py --video assets\video\<片段>.mp4
+  ```
+  注意：现有素材 `test1_fingers` / `test1` / `punch` 的画面里**没有可检测的脸**（抽样 0/11 帧），
+  要验证面部需另找有脸的片段。
+- **手部（计划）**：手指只有 GVHMR 后端的 HaMeR；FootMR 不产出。
+- **不采用 ViDiHand2**（仓库/HF 未声明许可，且是 5B 扩散模型）；双手改走：
   补 FootMR 的手指（保留预处理缓存）+ MediaPipe Hand Landmarker（Apache 2.0）检测框喂 HaMeR 或 21 点求解。

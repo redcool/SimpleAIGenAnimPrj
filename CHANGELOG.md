@@ -3,6 +3,19 @@
 版本号规则（见 Agent工作纪律.md 第 6 条）：
 x 世代版本（人手）、y 大版本（人手）、z 大功能（agent 可动）、w 小改动（agent 可动）。
 
+## 1.0.7.19
+
+面部动捕 M1：用 MediaPipe Face Landmarker 跑通「视频 → 关键点/表情系数/头姿」。
+
+- 新增 `Motion2MixamoRig/tools/face_capture.py`：mediapipe 1.4.0（已装 `.venv_m2mr`）
+  + `assets/weights/mediapipe/face_landmarker.task`（3.76 MB，自动下载）；
+  输出 `face_blendshapes.npy/csv`(52 个 ARKit 风格系数)、`face_landmarks.npy`(478 点)、
+  `face_head_pose.npy`(4×4)、`face_presence.npy`、`meta.json`；默认落 `outputs/video_cap/<视频名>_face/`。
+- 实测：48 帧肖像合成视频 **48/48 帧检测到脸**，52 系数/478 点/头姿齐全，CPU 1.1 s；
+  现有素材 `test1_fingers`/`test1`/`punch` 抽样 0/11 帧有脸（构图是身体/手部）→ 需另找有脸的片段验证。
+- `docs/手部与面部开发计划.md` 补 §7 进展；AGENTS §11.10 更新（面部可用、手部计划、
+  不采用 ViDiHand2）。
+
 ## 1.0.7.18
 
 自动绑定观感验证准备：套一段合成步态动画，量逐帧拉伸并导出带动画 GLB。
@@ -756,12 +769,3 @@ Tiger / Horse 的循环问题：按用户要求只走生成路线（多采 + 加
 - `unimate-import-clip.sh` 增加第 5 步质量闸门 + 自动写 `action.json`；
   同时修了重复运行的两个问题：精简结果写进工作目录（不再往素材目录堆 _v2），
   rig_preprocess 加 `--overwrite`。
-- `tools/simplify_rig.py` 增加 `--force`（显式允许覆盖，默认仍不覆盖）。
-
-## 1.0.0.9
-
-- 新增 `tools/verify_anim.py`：把"整体翻转"和"四肢在不在动"**分开量**。
-  四肢幅度在根骨坐标系里计算，这样整体旋转不会污染姿态测量。
-  实测：动作库版 49.9%、程序补旋转版 7.4% —— 后者就是"躺着被转一圈"。
-- 修正 AGENTS.md 5.6：程序补旋转只适合刚体（车轮/滚筒）或基础片段四肢动作已很足的情况；
-  有四肢的动作请走动作库（5.8）。上一版把它写成通用补救方案是错的。
