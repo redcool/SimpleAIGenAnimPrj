@@ -651,7 +651,7 @@ outputs/video_cap/<cap_*>/
 
 动补默认走 GVHMR。要更好的**脚部与脚接触**时，用 **FootMR**（3DV 2026，ExMR 的脚部那半边）：
 它只需要公开权重（GVHMR checkpoints + FootMR ckpt + YOLO，可选 Sapiens），**没有任何 gated 模型**。
-**但它只出身体+脚**：要手指仍走 GVHMR 后端的 HaMeR（`--set-extractor gvhmr --detect-hands`）。
+手指：加 `--detect-hands` 时，runner 会把 FootMR 预处理出的 2D 位姿（`preprocess/vitpose.pt`、`preprocess/bbx.pt`）复制到 hands cache，自动接 HaMeR（实测 test1_fingers 左 362 / 右 365 帧有手）。
 
 **ExMR 暂缓**：它把手部也做了（HandMR），但强依赖 Meta 的 **SAM 3D Body**（gated）；
 连带的后果不只是我们自己等审批——**别人用我们的库也要去申请**，这是分发层面的硬伤。
@@ -669,7 +669,7 @@ outputs/video_cap/<cap_*>/
 | gated 权重 | **没有**（GVHMR ckpt + 它自己的 ckpt + YOLO，全公开） | **SAM 3D Body（Meta，人工审批）** |
 | 输入产物 | `hmr4d_results.pt`(`smpl_params_global`) | `results.npz`(76 关节) |
 | 脚接触 | 优先取模型里的 contact；没有就按**世界速度**推（静止=着地） | `static_conf_logits[:, :4]` → sigmoid |
-| 手指 | **不产出**（只出身体+脚；要手指走 GVHMR 后端） | 它自带 HandMR（`hand_pose` 45 → 复用 `hand_retarget`） |
+| 手指 | HaMeR（`--detect-hands`；runner 准备 cache 后自动跑，实测可用） | 它自带 HandMR（`hand_pose` 45 → 复用 `hand_retarget`） |
 
 启用 FootMR（**只有人能做安装这一步**）：
 
@@ -682,20 +682,23 @@ outputs/video_cap/<cap_*>/
    这个运行器复用它的预处理与推理、跳过渲染，**不用再申请 SMPL**。
 6. `run --set-extractor footmr --video … --rig … --detect-hands`，产物与 GVHMR 完全同构。
 
-### 11.9.1 实测（2026-12-11，test1_fingers 366 帧，WSL2 + RTX 5090）
+### 11.9.1 实测（test1_fingers 366 帧，WSL2 + RTX 5090；手指 2026-12-16 补齐）
 
 | 指标 | GVHMR（我们的 v3） | **FootMR** |
 |---|---|---|
 | 脚锁修正 均值 / 最大 | 6.9 cm / 18.9 cm | **4.4 cm / 15.4 cm** |
 | 脚锁需要挪髋的帧 | 27 帧 | **0 帧** |
 | 提取耗时 | 抽取 213 s + 复跑 17 s | 预处理 62 s + 推理 ~40 s |
-| 手指 | HaMeR（`--detect-hands`） | **暂不可用**（见下） |
+| 手指 | HaMeR（`--detect-hands`） | **HaMeR**（左 362/366、右 365/366 帧；手部 34 s） |
 
 脚部结论：**FootMR 的接触与轨迹明显更稳**——同样素材，修正量更小，且完全不需要靠挪髋去够。
 
-**手指的限制（已知）**：FootMR 跑完会清掉预处理缓存，HaMeR 需要的 `bbx.pt` 可能不在，
-所以这个后端**只出身体+脚**；要手指仍走 GVHMR 后端（`--set-extractor gvhmr --detect-hands`）。
-以后要补，可以在 runner 里保留预处理缓存，或给 HaMeR 单独做一遍检测。
+**手指（M2，已打通）**：FootMR 的 2D 位姿在 `preprocess/vitpose.pt` 与 `preprocess/bbx.pt`，
+HaMeR 要的正是这两个文件放在 hands cache 的 `preprocess/` 下（早先误放到 cache 根，导致「找不到 bbx.pt」）。
+runner 的 `--hands-cache` 现在按 HaMeR 的布局复制，`--detect-hands` 时自动接 HaMeR；
+若没有 runner（手拿不到缓存）则降级为只出身体+脚并打印提示。
+「FootMR + HaMeR」整跑 `tests/slow.py`：腿抖 0.225°/帧²、足偏航/横滚 0.000、切换 17.20 mm、
+手指行程 751°、自穿插 0 帧 —— **7 项通过**（落地项因缺 `*_grounded.glb` 跳过）。
 
 **环境坑（都踩过）**：torch 必须 cu128（它的 requirements 钉 2.3+cu121，5090 跑不了）；
 pytorch3d 用 CPU 版即可（模型路径只用 `pytorch3d.transforms`）；`yacs`/`pycolmap`/`wis3d`/
@@ -706,7 +709,7 @@ pytorch3d 用 CPU 版即可（模型路径只用 `pytorch3d.transforms`）；`ya
 形状 `(1, frames, 6)`；适配器取前四通道 + `squeeze` + sigmoid，正是脚锁要的 (F,4)。
 字段缺失时回退「按世界速度推」，这条路径在冒烟里用合成数据测过（静止脚 0.84、移动脚 0）。
 
-### 11.10 手部与面部（面部 M1 已可用；双手仍是计划）
+### 11.10 手部与面部（面部 M1 + FootMR 手指 M2 已完成；第一人称双手 M3 仍是计划）
 
 计划见 [`docs/手部与面部开发计划.md`](docs/手部与面部开发计划.md)。
 
@@ -719,6 +722,6 @@ pytorch3d 用 CPU 版即可（模型路径只用 `pytorch3d.transforms`）；`ya
   ```
   注意：现有素材 `test1_fingers` / `test1` / `punch` 的画面里**没有可检测的脸**（抽样 0/11 帧），
   要验证面部需另找有脸的片段。
-- **手部（计划）**：手指只有 GVHMR 后端的 HaMeR；FootMR 不产出。
-- **不采用 ViDiHand2**（仓库/HF 未声明许可，且是 5B 扩散模型）；双手改走：
-  补 FootMR 的手指（保留预处理缓存）+ MediaPipe Hand Landmarker（Apache 2.0）检测框喂 HaMeR 或 21 点求解。
+- **手部**：GVHMR 后端的 HaMeR 照旧；FootMR 后端加 `--detect-hands` 也已能出 HaMeR 手指（M2 完成，
+  见 §11.9.1）。M3（第一人称/双手交叠）仍待做：MediaPipe Hand Landmarker（Apache 2.0）检测框喂 HaMeR 或 21 点求解。
+- **不采用 ViDiHand2**（仓库/HF 未声明许可，且是 5B 扩散模型）。

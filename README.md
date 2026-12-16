@@ -104,7 +104,7 @@ Set-Location 'H:\aiworks\motionPrj\Motion2MixamoRig_fork'   # 工作仓（fork�
 `--foot-lock-smooth`（膝抖，默认 0.05）、`--foot-rotate-smooth`（脚掌扭转，默认 0.10）。
 
 **脚部还不够稳**时可以换第二后端（可选，默认关闭）：`--set-extractor footmr`。
-实测脚锁修正 4.4/15.4 cm（默认 GVHMR 是 6.9/18.9），但它**不出手指**；
+实测脚锁修正 4.4/15.4 cm（默认 GVHMR 是 6.9/18.9）；加 `--detect-hands` 也能出 HaMeR 手指；
 需要 WSL 环境，步骤见 [`docs/动补操作手册.md`](docs/动补操作手册.md) §6.5。
 
 跑完先看这两个文件：`diagnostics.json`（自穿插）和 `videos/compare.mp4`（四宫格对照）。

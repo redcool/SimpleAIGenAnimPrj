@@ -3,6 +3,18 @@
 版本号规则（见 Agent工作纪律.md 第 6 条）：
 x 世代版本（人手）、y 大版本（人手）、z 大功能（agent 可动）、w 小改动（agent 可动）。
 
+## 1.0.7.21
+
+M2：FootMR 后端接上 HaMeR 手指（之前因 hands cache 布局错位一直报找不到 `bbx.pt`）。
+
+- 根因：HaMeR 要 `cache/preprocess/vitpose.pt` 和 `cache/preprocess/bbx.pt`；runner 之前把 `vitpose.pt`
+  放到了 cache 根。runner 的 `--hands-cache` 与适配器的 `prepare_hands_cache` 都改成两者都放 `preprocess/`。
+- `--detect-hands` 时 FootMR 现在**默认**接 HaMeR（不再需要 `M2MR_FOOTMR_HANDS=1`）；缓存缺失时降级并提示。
+- 实测 test1_fingers：左 362/366、右 365/366 帧有手，手部 34 s，整跑 63.5 s；
+  `tests/slow.py --run outputs/video_cap/lab_footmr_test1_hands`：腿抖 0.225、足扭 0.000、切换 17.20mm、
+  手指行程 751°、自穿插 0 帧 —— **7 项通过**（落地项缺 grounded 跳过）。
+- 同步更新 AGENTS §11.9/§11.9.1/§11.10、README、操作手册 §6.5、手部与面部开发计划（M2 标完成）。
+
 ## 1.0.7.20
 
 自动绑定步态预览录成 MP4（三个资产各一段，供人看观感）。
@@ -755,16 +767,3 @@ Tiger / Horse 的循环问题：按用户要求只走生成路线（多采 + 加
 - 修 `unimate-import-clip.sh` 的默认输出目录与 `--action` 推导顺序。
 
 ## 1.0.2.0
-
-动作攒起来之后的三件配套：能盘点、能批量、知道还缺什么。
-
-- 新增 `tools/action_index.py`：扫 outputs/ 下所有 `action.json`，输出
-  `actions_index.md/.json`（名字/来源/角色/帧数/循环/原地/质检/目录），
-  并报重名、文件缺失、质检不通过。
-- 新增 `scripts/unimate-import-batch.sh`：给一个片段目录，逐个跑产线 B，
-  汇总成功/失败并列出失败清单；失败返回非零退出码。
-- 新增 `docs/待补动作清单.md`：按 P0~P3 列出模型做不好的动作族与推荐的
-  Mixamo 关键词，并明确"哪些不要用库"（走跑待机、舞蹈、动物运动——模型能给随机变体）。
-- README / AGENTS 补入口。
-
-## 1.0.1.0

@@ -106,7 +106,8 @@ def export_hands_cache(target: Path, footmr_cache: Path) -> None:
     (target / "preprocess").mkdir(parents=True, exist_ok=True)
     pairs = (
         (footmr_cache / "0_input_video.mp4", target / "0_input_video.mp4"),
-        (footmr_cache / "preprocess" / "vitpose.pt", target / "vitpose.pt"),
+        # HaMeR expects BOTH files under <cache>/preprocess/ (see hamer._load_pose_and_boxes).
+        (footmr_cache / "preprocess" / "vitpose.pt", target / "preprocess" / "vitpose.pt"),
         (footmr_cache / "preprocess" / "bbx.pt", target / "preprocess" / "bbx.pt"),
     )
     for source, destination in pairs:
