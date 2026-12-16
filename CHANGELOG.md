@@ -3,6 +3,16 @@
 版本号规则（见 Agent工作纪律.md 第 6 条）：
 x 世代版本（人手）、y 大版本（人手）、z 大功能（agent 可动）、w 小改动（agent 可动）。
 
+## 1.0.7.18
+
+自动绑定观感验证准备：套一段合成步态动画，量逐帧拉伸并导出带动画 GLB。
+
+- 新增 `tools/blender/auto_rig_gait_check.py`：24 帧对角同相正弦步态（upper ±18° / lower ±14°），
+  逐帧算边长拉伸，导出 `<名>_gait.glb` + `<名>_gait_report.json`。
+- 实测逐帧最差：alpaca 1.10/2.28、X_Bot 1.11/1.70、Dog_001 1.08/1.18（p99/max）。
+- 带动画 GLB 复制到 `outputs/rig/auto_rig_test/*_gait.glb`，供人在 Blender/Unity 里看观感。
+  （本机素材视频 test1_fingers / test1 / punch 的画面里没有可检测的人脸，见下一条。）
+
 ## 1.0.7.17
 
 手部与面部：查清许可后写进开发计划（ViDiHand2 不用，面部/双手换开源替代）。
@@ -755,16 +765,3 @@ Tiger / Horse 的循环问题：按用户要求只走生成路线（多采 + 加
   实测：动作库版 49.9%、程序补旋转版 7.4% —— 后者就是"躺着被转一圈"。
 - 修正 AGENTS.md 5.6：程序补旋转只适合刚体（车轮/滚筒）或基础片段四肢动作已很足的情况；
   有四肢的动作请走动作库（5.8）。上一版把它写成通用补救方案是错的。
-- `docs/动作能力清单.md` 增 5.5 实测教训：只看累计转角会误判，必须同时量四肢动作。
-
-## 1.0.0.8
-
-- 新增 `scripts/unimate-import-clip.sh`：把动作库片段接到自己的角色上（精简骨架 →
-  转特征 → 关节顺序对齐 → 驱动导出），一条命令跑完。
-- 新增 `tools/remap_motion_joints.py`：同一套骨架不同导出时，左右兄弟骨顺序可能相反，
-  按骨名把关节轴重排到目标骨架（UniMate 的 check_canonical_order 会直接报错）。
-- 实测 Mixamo 的 Sprinting Forward Roll（36 帧）驱动 X Bot：根骨累计 484°、主轴横向、
-  髋部 0.135~0.843，是真翻滚。两版对比放在 outputs/samples/roll_compare/。
-- `scripts/_env.sh` 的 abs_path 依次在 当前目录 / 工程根 / 工程上一级 查找，
-  这样 Arts/ 这类放在工程外的素材也能直接传相对路径。
-- `docs/动作能力清单.md` 新增第 5 节：能不能靠继续训练补上 ——
