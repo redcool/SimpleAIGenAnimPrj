@@ -223,8 +223,10 @@ blender -b --factory-startup --python tools\blender\auto_rig.py -- `
   --input assets\xxx.glb --kind quadruped --out outputs\rig\xxx_auto
 ```
 
-**尚未接入 `unimate-pipeline.sh`**；人形还是比例模板、没有截面吸附；还没有「套现成动画看观感」的验证。
-路线评估与下一步见 [`docs/自动绑定路线评估.md`](docs/自动绑定路线评估.md)。当前仍按本节的外部工具流程走。
+**尚未接入 `unimate-pipeline.sh`**；人形还是比例模板、没有截面吸附。
+观感材料：合成步态动画已经录成 MP4 —— `outputs/rig/auto_rig_test/{alpaca,X_Bot,Dog_001}_gait.mp4`
+（48 帧 / 24 fps，录制工具 `tools/blender/auto_rig_preview_mp4.py`；`auto_rig_gait_check.py` 产出带动画 GLB）——
+**待用户确认观感**。路线评估与下一步见 [`docs/自动绑定路线评估.md`](docs/自动绑定路线评估.md)。当前仍按本节的外部工具流程走。
 
 **四足特别提醒**：前腿按手臂标签（`Shoulder` / `Upper Arm` / `Forearm` / `Hand`），
 后腿按腿标签（`Thigh` / `Shin` / `Foot` / `Toe`），朝向对仍取左右大腿。

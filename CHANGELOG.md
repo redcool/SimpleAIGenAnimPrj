@@ -3,6 +3,17 @@
 版本号规则（见 Agent工作纪律.md 第 6 条）：
 x 世代版本（人手）、y 大版本（人手）、z 大功能（agent 可动）、w 小改动（agent 可动）。
 
+## 1.0.7.20
+
+自动绑定步态预览录成 MP4（三个资产各一段，供人看观感）。
+
+- 新增 `tools/blender/auto_rig_preview_mp4.py`：Blender Workbench 无头渲染 + ffmpeg，
+  按网格包围盒自动取景并加地板；有动画按循环录（`--loops`），无动画走 360° 转台；
+  渲染的 PNG 帧序列是中间产物，编码后删除。
+- 产出 `outputs/rig/auto_rig_test/{alpaca,X_Bot,Dog_001}_gait.mp4`：48 帧 @ 24 fps、960×720、2 个循环。
+- 帧间像素检查确认动画确实在播放（第 0 帧 vs 第 6 帧峰值：alpaca 2.56 万 / X_Bot 3.0 万 / Dog 1.77 万像素变化）。
+- AGENTS §5.4 与 `docs/自动绑定路线评估.md` §9.10 记录：观感待用户确认，尚未接入产线。
+
 ## 1.0.7.19
 
 面部动捕 M1：用 MediaPipe Face Landmarker 跑通「视频 → 关键点/表情系数/头姿」。
@@ -757,15 +768,3 @@ Tiger / Horse 的循环问题：按用户要求只走生成路线（多采 + 加
 - README / AGENTS 补入口。
 
 ## 1.0.1.0
-
-把工程从"两条命令"升级成"一条产线"：统一入口、统一契约、统一闸门。
-
-- 新增 `docs/动作产线规范.md`：决策流程（先查分布 → 库 → 机械补 → 手工/微调）、
-  两条产线的命令、输出契约、命名规范（gen_/lib_/act_/loc_）、三道质量闸门、Unity 侧字段约定。
-- 新增 `tools/action_meta.py`：写统一的 `action.json`（name/source/origin/rig/frames/
-  loopable/in_place/qa/files），两条产线共用。模型产线会在循环化结束时自动写。
-- `tools/verify_anim.py` 增加 `--expect motion|roll` 与 `--json`，并返回非零退出码，
-  可以直接当闸门用。
-- `unimate-import-clip.sh` 增加第 5 步质量闸门 + 自动写 `action.json`；
-  同时修了重复运行的两个问题：精简结果写进工作目录（不再往素材目录堆 _v2），
-  rig_preprocess 加 `--overwrite`。
