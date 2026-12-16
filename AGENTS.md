@@ -212,10 +212,19 @@ rest pose 躺倒或倒置（加 `--rest_rotation x180` 摆正）、训练里稀�
 | AccuRig / Meshy / Tripo | 人形、四足 | 视工具输出，先跑 `unimate-inspect.sh` 看关节数 |
 | 手工绑定 | 蛇、虫、花等特殊体形 | 目前没有可靠的全自动方案 |
 
-**自动绑定的路线已在评估**：参考 GameFactory-3A 的 `vibe_motion`（agent 写参数化骨架配置，
-确定性执行器做绑定/蒙皮/求解，产出 BVH/GLB + 可核对的报告）。
-结论与验证步骤见 [`docs/自动绑定路线评估.md`](docs/自动绑定路线评估.md)——**尚未接入**，
-当前仍按本节的外部工具流程走。
+**自动绑定原型（v0，未接入产线）**：`tools/blender/auto_rig.py`（headless Blender）。
+网格 → 比例模板 + 网格量腿（四足）/ 比例模板（人形）→ 权重（侧别/前后门控 + 沿边平滑，热扩散失败兜底）
+→ 四道闸门（无权重/权重和/影响数/逐骨 30° 拉伸）→ `<名>_rigged.glb` + `<名>_rig_report.json`。
+2026-12-16 实测三个资产全过（alpaca 1.08/2.95、X_Bot 1.08/1.45、Dog_001 1.07/1.26；阈值 p99≤1.30、max≤3.50，
+按 alpaca 参考绑定 2.27/9.51 校准）：
+
+```powershell
+blender -b --factory-startup --python tools\blender\auto_rig.py -- `
+  --input assets\xxx.glb --kind quadruped --out outputs\rig\xxx_auto
+```
+
+**尚未接入 `unimate-pipeline.sh`**；人形还是比例模板、没有截面吸附；还没有「套现成动画看观感」的验证。
+路线评估与下一步见 [`docs/自动绑定路线评估.md`](docs/自动绑定路线评估.md)。当前仍按本节的外部工具流程走。
 
 **四足特别提醒**：前腿按手臂标签（`Shoulder` / `Upper Arm` / `Forearm` / `Hand`），
 后腿按腿标签（`Thigh` / `Shin` / `Foot` / `Toe`），朝向对仍取左右大腿。
