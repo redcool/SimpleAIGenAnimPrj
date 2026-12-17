@@ -474,7 +474,7 @@ python core/action_index.py
 
 - 改完先跑 **冒烟测试**：`bash tests/smoke.sh`（59 项断言，约 8 秒；UniMate 解释器）。
   动了 `Motion2MixamoRig/` 再补跑一遍 m2mr 侧：
-  `AIGenAnimPrj\.venv_m2mr\Scripts\python.exe tests/smoke.py`（102 项，含第 7/8/9 节动补、ExMR、FootMR 断言）。
+  `AIGenAnimPrj\.venv_m2mr\Scripts\python.exe tests/smoke.py`（106 项，含第 7/8/9 节动补、ExMR、FootMR、手部/面部工具与契约标记断言）。
   再跑 `AIGenAnimPrj\.venv_m2mr\Scripts\python.exe tests/slow.py`（8 项指标基线：腿抖/足扭/切换顿挫/
   手指/穿模/落地，不跑推理；数字漂了就说明改动有副作用，见 §11.7）。
   覆盖：关节识别、循环检测（合成周期数据）、静止保护、切循环语义、模块边界、
@@ -624,7 +624,7 @@ Set-Location 'H:\aiworks\motionPrj\Motion2MixamoRig_fork'
 ### 11.7 测试（改完必跑）
 
 ```powershell
-$py tests\smoke.py        # 102 项，含第 7 节动补 + 第 8/9 节 ExMR、FootMR 映射断言，约 10 秒
+$py tests\smoke.py        # 106 项，含第 7 节动补 + 第 8/9 节 ExMR、FootMR、手部/面部工具断言，约 10 秒
 $py tests\slow.py         # 8 项指标基线（腿抖/足扭/切换顿挫/手指/穿模/落地），不跑推理
 bash tests/smoke.sh        # UniMate 侧 59 项；动补那节会 [skip]
 ```
@@ -709,19 +709,35 @@ pytorch3d 用 CPU 版即可（模型路径只用 `pytorch3d.transforms`）；`ya
 形状 `(1, frames, 6)`；适配器取前四通道 + `squeeze` + sigmoid，正是脚锁要的 (F,4)。
 字段缺失时回退「按世界速度推」，这条路径在冒烟里用合成数据测过（静止脚 0.84、移动脚 0）。
 
-### 11.10 手部与面部（面部 M1 + FootMR 手指 M2 已完成；第一人称双手 M3 仍是计划）
+### 11.10 手部与面部（面捕、双手、契约标记、回归；计划见 docs/手部与面部开发计划.md）
 
-计划见 [`docs/手部与面部开发计划.md`](docs/手部与面部开发计划.md)。
+计划与进度见 [`docs/手部与面部开发计划.md`](docs/手部与面部开发计划.md)（M1–M5 均已完成）。
 
-- **面部（可用）**：`Motion2MixamoRig/tools/face_capture.py`，依赖 `mediapipe`（已装 `.venv_m2mr`）+
-  `assets/weights/mediapipe/face_landmarker.task`（缺则自动下载）。输出 `face_blendshapes.npy/csv`（52 个
-  ARKit 风格系数）、`face_landmarks.npy`（478 点）、`face_head_pose.npy`、`face_presence.npy`；默认输出
-  `outputs/video_cap/<视频名>_face/`。
-  ```powershell
-  & $py Motion2MixamoRig\tools\face_capture.py --video assets\video\<片段>.mp4
-  ```
-  注意：现有素材 `test1_fingers` / `test1` / `punch` 的画面里**没有可检测的脸**（抽样 0/11 帧），
-  要验证面部需另找有脸的片段。
-- **手部**：GVHMR 后端的 HaMeR 照旧；FootMR 后端加 `--detect-hands` 也已能出 HaMeR 手指（M2 完成，
-  见 §11.9.1）。M3（第一人称/双手交叠）仍待做：MediaPipe Hand Landmarker（Apache 2.0）检测框喂 HaMeR 或 21 点求解。
-- **不采用 ViDiHand2**（仓库/HF 未声明许可，且是 5B 扩散模型）。
+**面部（可用）**：`Motion2MixamoRig/tools/face_capture.py`，依赖 `mediapipe`（`.venv_m2mr`）+
+`assets/weights/mediapipe/face_landmarker.task`（缺则自动下载）。输出：`face_blendshapes.npy/csv`、
+`face_arkit.npy/csv/txt`（ARKit 标准名；MediaPipe 实际 51 个，缺 `tongueOut`）、`face_landmarks.npy`（478 点）、
+`face_head_pose.npy`、`face_presence.npy`、`meta.json`；默认输出 `outputs/video_cap/<视频名>_face/`。
+```powershell
+& $py Motion2MixamoRig\tools\face_capture.py --video assets\video\<片段>.mp4
+```
+注意：现有素材 `test1_fingers` / `test1` / `punch` 里没有可检测的脸（抽样 0/11 帧），要用有脸的片段验证。
+
+**手部（可用，M3）**：`Motion2MixamoRig/tools/hand_capture.py`，依赖 `hand_landmarker.task`（自动下载）。
+MediaPipe Hand Landmarker（Apache 2.0）每帧双手 21 点 + 像素框；`--hamer`/`--skeleton` 时用这些框跑 HaMeR 得
+MANO 手指（或写进 `skeleton_motion.npz`）。默认按非镜像视频交换左右（MediaPipe 假定自拍镜像）；自拍素材加 `--mirrored`。
+```powershell
+& $py Motion2MixamoRig\tools\hand_capture.py --video assets\video\<片段>.mp4 [--hamer] [--skeleton <skeleton_motion.npz>]
+```
+输出：`hand_landmarks.npy` (F,2,21,3)、`hand_world_landmarks.npy`、`hand_boxes.npy`、`hand_presence.npy`、
+`hand_scores.npy`、可选 `hand_pose.npy`/`hand_valid.npy`、`meta.json`；默认 `outputs/video_cap/<视频名>_hands/`。
+实测：合成双手片段 48/48 帧双手检出，HaMeR 48/48 左/右；`--skeleton` 写入 `hand_pose`/`hand_valid` 成功。
+现有素材 `test1_fingers`/`test1` 的 MediaPipe 手检出 0，`punch` 抽样 3/13 帧 —— 第一人称真实素材仍待补测。
+
+**契约（M4）**：`core/action_schema.py` 增加可选对象 `hands` / `face`；`core/action_meta.py` 增加
+`--hands-model` 与 `--face-run`：`--capture-run` 的 `skeleton_motion.npz` 有 `hand_valid` 时自动写 `hands`
+（model/左/右帧数），`--face-run` 的 `meta.json` 自动写 `face`（model/帧数/检出比/blendshape 数）。
+
+**回归（M5）**：`tests/smoke.py` 106 项全绿；`tests/slow.py --face-run <面捕目录>` 新增 4 项面部阈值
+（覆盖率≥50%、无 NaN 且在 0~1、抖动 p99≤0.15、活动幅度≥0.02）。
+
+**不采用 ViDiHand2**（仓库/HF 未声明许可，且是 5B 扩散模型）；WiLoR 为备选未接入。

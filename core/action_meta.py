@@ -56,6 +56,10 @@ def main():
     ap.add_argument("--loop-report", default=None, help="make_loop 产的 loop_report.json")
     ap.add_argument("--capture-run", default=None,
                     help="动补产线的 run 目录（读 run.json 与 diagnostics.json 填 qa）")
+    ap.add_argument("--hands-model", default=None,
+                    help="手部模型标记（默认从 capture-run 的 skeleton_motion.npz 自动识别 hand_valid）")
+    ap.add_argument("--face-run", default=None,
+                    help="面部抓取输出目录（含 meta.json）；默认找 capture-run 的 face/ 或 <run>_face/")
     args = ap.parse_args()
 
     out = os.path.abspath(args.dir)
@@ -118,6 +122,50 @@ def main():
             qa["self_intersection_issues"] = summary.get("issue_count")
         qa["grounded_variant"] = os.path.isfile(os.path.join(args.capture_run, "mixamo_character_grounded.glb"))
 
+    # 手部/面部标记（可选）：有就写进 action.json，没有就保持旧形状。
+    markers = {}
+    if args.hands_model or args.capture_run:
+        hands = {"model": args.hands_model or "hamer"}
+        skeleton = os.path.join(args.capture_run, "skeleton_motion.npz") if args.capture_run else None
+        if skeleton and os.path.isfile(skeleton):
+            try:
+                import numpy as np
+
+                with np.load(skeleton, allow_pickle=True) as data:
+                    if "hand_valid" in data.files:
+                        valid = data["hand_valid"]
+                        hands.update({
+                            "frames": int(valid.shape[0]),
+                            "left_frames": int(valid[:, 0].sum()),
+                            "right_frames": int(valid[:, 1].sum()),
+                        })
+                        if "hands" in data.files:
+                            hands["model"] = str(data["hands"])
+            except Exception:
+                pass
+        if args.hands_model or "left_frames" in hands:
+            markers["hands"] = hands
+
+    face_dir = args.face_run
+    if not face_dir and args.capture_run:
+        candidates = (os.path.join(args.capture_run, "face"),
+                      os.path.normpath(args.capture_run) + "_face")
+        for candidate in candidates:
+            if os.path.isdir(candidate):
+                face_dir = candidate
+                break
+    if face_dir and os.path.isfile(os.path.join(face_dir, "meta.json")):
+        with open(os.path.join(face_dir, "meta.json"), encoding="utf-8") as fh:
+            face_meta = json.load(fh)
+        markers["face"] = {
+            "model": "mediapipe-face-landmarker",
+            "frames": face_meta.get("frames"),
+            "detected_frames": face_meta.get("faces_detected_frames"),
+            "detected_ratio": face_meta.get("faces_detected_ratio"),
+            "blendshapes": face_meta.get("arkit_blendshape_count") or face_meta.get("blendshape_count"),
+            "dir": os.path.basename(os.path.normpath(face_dir)),
+        }
+
     # 动作文件可能在一层子目录里（animated/、animated_inplace/、anim/），一并收进来
     files = []
     for name in sorted(os.listdir(out)):
@@ -139,6 +187,7 @@ def main():
         "in_place": not args.not_in_place,
         "files": files,
         "qa": qa,
+        **markers,
         "created": datetime.date.today().isoformat(),
     }
     problems = validate(meta)

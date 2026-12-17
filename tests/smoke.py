@@ -610,12 +610,47 @@ def test_footmr_backend() -> None:
     check("FootMR: 无接触字段时回退推导", converted["foot_contact"].shape == (frames, 4))
     check("FootMR: 根位移取自 transl", converted["root_translation"].shape == (frames, 3))
 
+def test_hands_face_tools() -> None:
+    """手部/面部工具与契约标记（纯函数，不依赖 mediapipe）。"""
+    print("\n10) 手部与面部工具（纯函数）")
+    try:
+        from hand_capture import hand_box
+    except Exception as exc:
+        check("import hand_capture", False, repr(exc)[:80])
+    else:
+        landmarks = np.zeros((21, 3), dtype=np.float32)
+        landmarks[:, 0] = np.linspace(0.4, 0.6, 21)
+        landmarks[:, 1] = np.linspace(0.4, 0.6, 21)
+        box = hand_box(landmarks, 100, 100)
+        check("hand_box: 方形像素框", abs((box[2] - box[0]) - (box[3] - box[1])) < 1e-3, str(np.round(box, 1)))
+    try:
+        from face_capture import arkit_columns
+    except Exception as exc:
+        check("import face_capture", False, repr(exc)[:80])
+    else:
+        names = ["_neutral", "browDownLeft", "mouthSmileLeft"]
+        data = np.array([[1.0, 0.2, 0.3]], dtype=np.float32)
+        out_names, out_data = arkit_columns(names, data)
+        check("face_capture: 去掉 _neutral", out_names == ["browDownLeft", "mouthSmileLeft"] and out_data.shape == (1, 2))
+    try:
+        from action_schema import validate
+    except Exception as exc:
+        check("import action_schema (markers)", False, repr(exc)[:80])
+    else:
+        base = {"kind": "action", "version": "test", "name": "cap_x", "source": "capture",
+                "in_place": False, "files": ["a.glb"]}
+        marked = dict(base, hands={"model": "hamer"}, face={"model": "mediapipe-face-landmarker"})
+        check("契约接受 hands/face 标记", not validate(marked), str(validate(marked))[:60])
+        bad = dict(base, hands="hamer")
+        check("契约拒绝非对象 hands", bool(validate(bad)), str(validate(bad))[:60])
+
+
 def main() -> int:
     print("冒烟测试（工程根 %s）" % ROOT)
     for fn in (test_limbs, test_cycle_feet, test_loop_cut, test_period_ceiling,
                test_basis_rule, test_module_split, test_action_meta, test_schema, test_action_index,
                test_deliver_pack, test_imports, test_motion2mixamo, test_exmr_backend,
-               test_footmr_backend):
+               test_footmr_backend, test_hands_face_tools):
         try:
             fn()
         except Exception as exc:            # 单个用例炸了不拦其它用例

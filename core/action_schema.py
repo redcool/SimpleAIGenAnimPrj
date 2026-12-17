@@ -35,6 +35,9 @@ NAME_PREFIX_HINTS = {
 
 REQUIRED_FIELDS = ("kind", "version", "name", "source", "in_place", "files")
 
+# 可选标记：动补/视频动捕附带的手部、面部信息（都是对象，带 model 字段）。
+OPTIONAL_FIELDS = ("hands", "face")
+
 
 def validate(meta: dict) -> list:
     """检查一份 action.json，返回问题描述列表（空列表 = 合格）。
@@ -65,6 +68,15 @@ def validate(meta: dict) -> list:
     loop_mode = meta.get("loop_mode")
     if loop_mode is not None and loop_mode not in LOOP_MODES:
         problems.append("loop_mode=%r 不在 %s" % (loop_mode, list(LOOP_MODES)))
+
+    for field in OPTIONAL_FIELDS:
+        value = meta.get(field)
+        if value is None:
+            continue
+        if not isinstance(value, dict):
+            problems.append("%s 应为对象，实际 %r" % (field, type(value).__name__))
+        elif "model" in value and not isinstance(value["model"], str):
+            problems.append("%s.model 应为字符串" % field)
 
     return problems
 

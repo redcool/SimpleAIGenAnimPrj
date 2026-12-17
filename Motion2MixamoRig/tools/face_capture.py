@@ -9,8 +9,10 @@
         --output-dir outputs/video_cap/test1_fingers_face
 
 输出：
-    face_blendshapes.npy  (F, 52) float32   ARKit 风格表情系数（0~1）
-    face_blendshapes.csv  frame + 52 列（列名取自模型 category_name）
+    face_blendshapes.npy  (F, 52) float32   MediaPipe 系数（含 _neutral 列时 52 列）
+    face_blendshapes.csv  frame + 模型列名
+    face_arkit.npy        (F, 51) float32   ARKit 标准名（去掉 _neutral；MediaPipe 实际 51 个，缺 tongueOut）
+    face_arkit.csv / .txt 文本导出（ARKit 风格，按标准名对齐）
     face_landmarks.npy    (F, 478, 3)      归一化面部关键点
     face_head_pose.npy    (F, 4, 4)        头部变换矩阵
     face_presence.npy     (F,) bool        该帧是否检测到脸
@@ -33,6 +35,32 @@ LOGGER = logging.getLogger("face_capture")
 
 MODEL_URL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
 MODEL_NAME = "face_landmarker.task"
+
+# ARKit 52 个标准表情名（与角色 ARKit shape key 对齐时用这一套名字）。
+ARKIT_NAMES = (
+    "browDownLeft", "browDownRight", "browInnerUp", "browOuterUpLeft", "browOuterUpRight",
+    "cheekPuff", "cheekSquintLeft", "cheekSquintRight",
+    "eyeBlinkLeft", "eyeBlinkRight", "eyeLookDownLeft", "eyeLookDownRight", "eyeLookInLeft",
+    "eyeLookInRight", "eyeLookOutLeft", "eyeLookOutRight", "eyeLookUpLeft", "eyeLookUpRight",
+    "eyeSquintLeft", "eyeSquintRight", "eyeWideLeft", "eyeWideRight",
+    "jawForward", "jawLeft", "jawOpen", "jawRight",
+    "mouthClose", "mouthDimpleLeft", "mouthDimpleRight", "mouthFrownLeft", "mouthFrownRight",
+    "mouthFunnel", "mouthLeft", "mouthLowerDownLeft", "mouthLowerDownRight", "mouthPressLeft",
+    "mouthPressRight", "mouthPucker", "mouthRight", "mouthRollLower", "mouthRollUpper",
+    "mouthShrugLower", "mouthShrugUpper", "mouthSmileLeft", "mouthSmileRight",
+    "mouthStretchLeft", "mouthStretchRight", "mouthUpperUpLeft", "mouthUpperUpRight",
+    "noseSneerLeft", "noseSneerRight", "tongueOut",
+)
+
+
+def arkit_columns(names: list[str], blendshapes: np.ndarray) -> tuple:
+    """去掉 MediaPipe 自带的 _neutral 列，得到与 ARKit 52 名对齐的数组。"""
+    if not names:
+        if blendshapes.shape[1] == len(ARKIT_NAMES):
+            return list(ARKIT_NAMES), blendshapes
+        return [], blendshapes
+    keep = [index for index, name in enumerate(names) if not name.startswith("_")]
+    return [names[index] for index in keep], blendshapes[:, keep]
 
 
 def project_root() -> Path:
@@ -161,6 +189,18 @@ def main() -> int:
         for index, row in enumerate(blendshapes_array):
             writer.writerow([index] + [f"{value:.4f}" for value in row])
 
+    # ARKit 52 标准名导出（去掉 MediaPipe 的 _neutral 列），给角色 shape key 对接用。
+    arkit_names, arkit_array = arkit_columns(blendshape_names, blendshapes_array)
+    np.save(out_dir / "face_arkit.npy", arkit_array)
+    with open(out_dir / "face_arkit.csv", "w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["frame"] + arkit_names)
+        for index, row in enumerate(arkit_array):
+            writer.writerow([index] + [f"{value:.4f}" for value in row])
+    with open(out_dir / "face_arkit.txt", "w", encoding="utf-8") as handle:
+        handle.write("\t".join(["frame"] + arkit_names) + "\n")
+        for index, row in enumerate(arkit_array):
+            handle.write("\t".join([str(index)] + [f"{value:.4f}" for value in row]) + "\n")
     detected = int(presence_array.sum())
     meta = {
         "video": str(video),
@@ -171,6 +211,8 @@ def main() -> int:
         "faces_detected_ratio": round(detected / frame_index, 4),
         "blendshape_count": int(blendshapes_array.shape[1]),
         "blendshape_names": blendshape_names,
+        "arkit_blendshape_count": int(arkit_array.shape[1]),
+        "arkit_blendshape_names": arkit_names,
         "landmark_count": int(landmarks_array.shape[1]),
         "elapsed_seconds": round(elapsed, 1),
     }

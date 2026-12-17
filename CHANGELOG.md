@@ -3,6 +3,25 @@
 版本号规则（见 Agent工作纪律.md 第 6 条）：
 x 世代版本（人手）、y 大版本（人手）、z 大功能（agent 可动）、w 小改动（agent 可动）。
 
+## 1.0.7.22
+
+手部与面部开发计划 M3–M5 收尾（双手抓取 + 契约标记 + 回归），并做一次代码审核。
+
+- M3 新增 `Motion2MixamoRig/tools/hand_capture.py`：MediaPipe Hand Landmarker（Apache 2.0，
+  模型 7.82 MB 自动下载）→ 每帧双手 21 点 + 像素框 + 置信度；`--hamer` 用这些框给 HaMeR 裁切得
+  MANO 手指（`hand_pose.npy`/`hand_valid.npy`），`--skeleton` 写入 `skeleton_motion.npz`。
+  默认按非镜像视频交换左右（MediaPipe 假定自拍镜像），自拍加 `--mirrored`。
+  实测：合成双手片段 48/48 帧左手、48/48 帧右手；HaMeR 48/48 左/右；`--skeleton` 写入成功。
+- M4 面部 ARKit 导出：`face_capture.py` 增加 `face_arkit.npy/csv/txt`（MediaPipe 52 category 去掉
+  `_neutral` 后为 51 个 ARKit 标准名，缺 `tongueOut`）；`core/action_schema.py` 增加可选对象
+  `hands` / `face`；`core/action_meta.py` 增加 `--hands-model`、`--face-run`，自动写入标记
+  （实测 `hands: {model: hamer, frames: 366, left 362, right 365}`、`face: 51 blendshapes`）。
+- M5 回归：`tests/smoke.py` 新增 `test_hands_face_tools` 4 项 → **106 项全绿**；
+  `tests/slow.py` 新增 `--face-run` 4 项面部阈值（覆盖率/NaN/抖动≤0.15/活动≥0.02），实测全过。
+- 代码审核修正：hand_capture 去掉未用的 `_as_numpy`、帧尺寸为 0 时从首帧补、skeleton 帧数不匹配
+  改为跑 HaMeR 前就拒绝；face_capture 文档修正 51（不是 52）个 ARKit 列。
+- 文档：AGENTS §11.10、操作手册 §6.6、手部与面部开发计划（M1–M5 全部标完成）同步。
+
 ## 1.0.7.21
 
 M2：FootMR 后端接上 HaMeR 手指（之前因 hands cache 布局错位一直报找不到 `bbx.pt`）。
@@ -755,15 +774,3 @@ Tiger / Horse 的循环问题：按用户要求只走生成路线（多采 + 加
   已迁移 2 个动作；`_env.sh` 导出 `ACTIONS_HOME`，两条产线默认写到这里。
 - **批量接入 10 条 Mixamo 片段**（用户提供的 `Arts/mixamo/`）：翻滚 ×3、受击 ×3、
   倒地/死亡 ×2、起身 ×2，**10/10 通过质量闸门**，其中三条验证为真翻滚
-  （484°/437°/446°）。索引表已更新为 11 条动作（10 library + 1 model）。
-- **来源优先级写进规范**：先试模型，做不出/做不好再走库；库是候选不是默认；
-  交付必须在 `action.json` 标 `source`/`origin`，索引表直接可见。
-- 新增 `docs/操作手册.md`：五个场景（新角色出整套动作 / 补单条库动作 / 补一批 /
-  盘点索引 / 判断该不该走库），每个都有命令 + 验收 + 失败处理，照着做即可。
-- `tools/action_index.py` 增加**内容重复检测**（同角色、同帧数、同动作指标），
-  靠它发现并清掉了重复导入的 `act_sprinting_forward_roll`。
-- 修 `unimate-import-batch.sh` 两个 bug：`${DRY:+--dry-run}` 对 `DRY=0` 也会展开
-  （导致整批只跑 dry-run）；`ok=${ok+1}` 不是算术（计数永远是 0/1）。
-- 修 `unimate-import-clip.sh` 的默认输出目录与 `--action` 推导顺序。
-
-## 1.0.2.0

@@ -36,6 +36,9 @@ MAX_INTERSECTION_SHARE = 0.05  # 实测 0.019
 MAX_INTERSECTION_CM = 3.0      # 实测 1.58
 MAX_SINKING_FRAMES = 0
 MAX_TRANSITION_POP_MM = 30.0   # 着地/离地那一下的脚位移,实测 20~22mm(blend 0.25)
+MIN_FACE_PRESENCE = 0.50       # 面部检测覆盖率下限(有脸的片段)
+MAX_FACE_JITTER = 0.15         # 表情系数二阶差分 p99(实测合成肖像 ~0.01)
+MIN_FACE_ACTIVITY = 0.02       # 表情系数最大变化幅度(静态脸不该动;实测合成肖像 0.085)
 
 
 def check(name: str, condition: bool, detail: str = "") -> None:
@@ -266,6 +269,7 @@ def find_run(explicit: str):
 def main() -> int:
     parser = argparse.ArgumentParser(description="动补慢测基线")
     parser.add_argument("--run", default=None, help="run 目录;缺省用 test1_fingers 的近景产物")
+    parser.add_argument("--face-run", default=None, help="面部抓取输出目录（含 face_arkit/face_blendshapes 与 face_presence）")
     arguments = parser.parse_args()
 
     print("慢测基线（工程根 %s）" % ROOT)
@@ -349,6 +353,31 @@ def main() -> int:
               "陷地 %d 帧,最低 %.3fcm" % (sinking, float(lowest.min())))
     else:
         skip("落地", "缺 *_grounded.glb")
+
+    print("\n6) 面部")
+    face_run = arguments.face_run
+    if not face_run:
+        skip("面部", "未给 --face-run")
+    else:
+        import numpy as np
+
+        blendshape_path = os.path.join(face_run, "face_blendshapes.npy")
+        presence_path = os.path.join(face_run, "face_presence.npy")
+        if not os.path.isfile(blendshape_path) or not os.path.isfile(presence_path):
+            skip("面部", "缺 face_blendshapes.npy / face_presence.npy")
+        else:
+            blendshapes = np.load(blendshape_path)
+            presence = np.load(presence_path)
+            ratio = float(presence.mean()) if len(presence) else 0.0
+            check("面部检测覆盖率 ≥ %.0f%%" % (MIN_FACE_PRESENCE * 100), ratio >= MIN_FACE_PRESENCE, "%.1f%%" % (ratio * 100))
+            finite = bool(np.isfinite(blendshapes).all())
+            in_range = bool(blendshapes.min() >= -0.01 and blendshapes.max() <= 1.05)
+            check("表情系数无 NaN 且在 0~1", finite and in_range, "min %.3f max %.3f" % (float(blendshapes.min()), float(blendshapes.max())))
+            if len(blendshapes) >= 3:
+                jitter = float(np.percentile(np.abs(np.diff(blendshapes, n=2, axis=0)), 99))
+                activity = float(np.max(blendshapes.max(axis=0) - blendshapes.min(axis=0)))
+                check("表情抖动(二阶差分 p99) ≤ %.2f" % MAX_FACE_JITTER, jitter <= MAX_FACE_JITTER, "%.4f" % jitter)
+                check("表情活动幅度 ≥ %.2f" % MIN_FACE_ACTIVITY, activity >= MIN_FACE_ACTIVITY, "%.3f" % activity)
 
     print("\n结果：通过 %d，失败 %d，跳过 %d" % (len(PASS), len(FAIL), len(SKIP)))
     if FAIL:
