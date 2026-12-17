@@ -645,12 +645,26 @@ def test_hands_face_tools() -> None:
         check("契约拒绝非对象 hands", bool(validate(bad)), str(validate(bad))[:60])
 
 
+def test_auto_rig_tool() -> None:
+    """自动绑定通用工具（不跑 Blender）：模块可导入、路径/名字处理正确。"""
+    print("\n11) 自动绑定通用工具（纯函数）")
+    try:
+        import auto_rig as auto_rig_tool
+    except Exception as exc:
+        check("import auto_rig（通用工具）", False, repr(exc)[:80])
+    else:
+        check("import auto_rig（通用工具）", True)
+        check("auto_rig: 资产名清洗", auto_rig_tool.safe_name("X Bot[1]") == "X_Bot_1")
+        check("auto_rig: Blender 脚本存在", auto_rig_tool.blender_script().is_file(),
+              str(auto_rig_tool.blender_script()))
+
+
 def main() -> int:
     print("冒烟测试（工程根 %s）" % ROOT)
     for fn in (test_limbs, test_cycle_feet, test_loop_cut, test_period_ceiling,
                test_basis_rule, test_module_split, test_action_meta, test_schema, test_action_index,
                test_deliver_pack, test_imports, test_motion2mixamo, test_exmr_backend,
-               test_footmr_backend, test_hands_face_tools):
+               test_footmr_backend, test_hands_face_tools, test_auto_rig_tool):
         try:
             fn()
         except Exception as exc:            # 单个用例炸了不拦其它用例

@@ -3,6 +3,26 @@
 版本号规则（见 Agent工作纪律.md 第 6 条）：
 x 世代版本（人手）、y 大版本（人手）、z 大功能（agent 可动）、w 小改动（agent 可动）。
 
+## 1.0.7.24
+
+自动绑定做成通用工具，并接入 UniMate 管线：输入没有骨骼时先自动绑定再生成动作。
+
+- 通用入口：`pipelines/unimate/scripts/unimate-auto-rig.sh` + `pipelines/unimate/tools/auto_rig.py`
+  （自动找 Blender：`--blender` / AUTO_RIG_BLENDER / PATH / 同目录 shim；`--check-only` 探测骨架；
+  已有骨架默认跳过、`--force` 重绑；输出 `outputs/rig/<名字>_auto/<名字>_rigged.glb` + 报告）。
+- 核心 `tools/blender/auto_rig.py`：新增 `--kind auto`（底部 2 团脚=人形、3+ 团=四足）、`--check` 探测；
+  人形改输出 **Mixamo 22 标准骨名**（UniMate 人体专用权重可直接吃）；T-pose 手臂按肩高带展宽量出；
+  人形腿从脚簇定位；热扩散补点后沿网格边 18 轮平滑（meshonly X_Bot max 5.26→1.46）；
+  `_bone_class` / `bend_gate` 支持 Mixamo 骨名。
+- `unimate-pipeline.sh` 新增第 0 步（体检之前）：无骨骼自动绑定并以其产物继续；
+  新开关 `--rig-kind auto|humanoid|quadruped`、`--no-auto-rig`；dry-run 显示绑定计划。
+- 实测（Windows Blender 5.2 与 WSL UniMate bpy 4.0 均通过）：
+  X_Bot.fbx T-pose 22 骨 p99 1.04/max 1.94；meshonly X_Bot 1.05/1.46；alpaca 1.08/2.95；Dog 1.07/1.26；
+  `meshonly_xbot.glb --stop-after rig` → 自动绑定→体检→rig_preprocess `fits=True`；
+  `meshonly_alpaca.glb --exp-dir unimate_uniml3d_f60_v3 --stop-after rig` → 18 骨 `fits=True`。
+- 测试：`tests/smoke.py` 新增 `test_auto_rig_tool` 3 项 → **109 项全绿**；`docs/操作手册.md` 断言数同步。
+- 文档：AGENTS §5/§5.4/§6/§7、README、操作手册、自动绑定路线评估 §9.11 全部更新。
+
 ## 1.0.7.23
 
 代码审核收尾：清掉手部/面部计划文档里一行过期「待办」，写明仍缺的两项。
@@ -751,9 +771,3 @@ Tiger / Horse 的循环问题：按用户要求只走生成路线（多采 + 加
 - 新增 `docs/动物动作交付.md`：结果总表、包结构、Unity 导入、挑选规则、已知问题。
 
 ## 1.0.4.1
-
-- 体检用户新放的 Unity Store 动物包（Chicken/Deer/Dog/Horse/Kitty/Pinguin/Tiger）：
-  20~45 关节、单 armature、蒙皮完整、骨名规范、自带动画，规则标签 **0 flag**。
-  Dog 端到端跑通：run 4 条里 1 条成型袭步（左右 +0.94），待机幅度 0.0013 正确。
-- 修 `tools/gait_report.py` 判定顺序 bug：幅度很小的动作（待机）会被硬套成
-  "袭步/跳跃式"，现在先判幅度（<0.012 归为待机级别），再谈相位。

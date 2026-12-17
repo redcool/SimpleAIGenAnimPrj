@@ -159,10 +159,13 @@ outputs/
 不是下载产物。注意 manifest 里存的是**绝对路径**，换机器后这些路径会失效，
 需要重新采样（或者在 manifest 里改路径再跑 `unimate-animate.sh`）。
 
-## 5. 资产从哪来：绑定这一步不在本工程里
+## 5. 资产从哪来：没有骨架会自动绑定
 
-**UniMate 不做自动绑定。** 它的输入必须已经是一个 armature + 蒙皮网格，输出只有动作。
-手上只有没绑定的网格时，先在外部工具里把绑定做掉，再回到本工程。
+**UniMate 本身不做自动绑定**（输入要 armature + 蒙皮网格，输出只有动作）。但本工程会在
+`unimate-pipeline.sh` 体检之前检查有没有骨骼：没有骨骼的网格（FBX/GLB）先跑自动绑定，
+再继续体检/打标签/采样。人形输出 **Mixamo 22 标准骨名**（人体专用权重可直接用），四足 18 根；
+类型 `auto` 按底部脚团数判断（2 团人形、3+ 团四足）。`--no-auto-rig` 可关、`--rig-kind` 可指定。
+自动绑定不支持的形体（鸟/蛇/多足等）仍先在外部工具里绑定，再回到本工程。
 
 ### 5.1 rig_preprocess 不是「自动绑骨」
 
@@ -212,21 +215,28 @@ rest pose 躺倒或倒置（加 `--rest_rotation x180` 摆正）、训练里稀�
 | AccuRig / Meshy / Tripo | 人形、四足 | 视工具输出，先跑 `unimate-inspect.sh` 看关节数 |
 | 手工绑定 | 蛇、虫、花等特殊体形 | 目前没有可靠的全自动方案 |
 
-**自动绑定原型（v0，未接入产线）**：`tools/blender/auto_rig.py`（headless Blender）。
-网格 → 比例模板 + 网格量腿（四足）/ 比例模板（人形）→ 权重（侧别/前后门控 + 沿边平滑，热扩散失败兜底）
-→ 四道闸门（无权重/权重和/影响数/逐骨 30° 拉伸）→ `<名>_rigged.glb` + `<名>_rig_report.json`。
-2026-12-16 实测三个资产全过（alpaca 1.08/2.95、X_Bot 1.08/1.45、Dog_001 1.07/1.26；阈值 p99≤1.30、max≤3.50，
-按 alpaca 参考绑定 2.27/9.51 校准）：
-
-```powershell
-blender -b --factory-startup --python tools\blender\auto_rig.py -- `
-  --input assets\xxx.glb --kind quadruped --out outputs\rig\xxx_auto
-```
-
-**尚未接入 `unimate-pipeline.sh`**；人形还是比例模板、没有截面吸附。
-观感材料：合成步态动画已经录成 MP4 —— `outputs/rig/auto_rig_test/{alpaca,X_Bot,Dog_001}_gait.mp4`
-（48 帧 / 24 fps，录制工具 `tools/blender/auto_rig_preview_mp4.py`；`auto_rig_gait_check.py` 产出带动画 GLB）——
-**待用户确认观感**。路线评估与下一步见 [`docs/自动绑定路线评估.md`](docs/自动绑定路线评估.md)。当前仍按本节的外部工具流程走。
+**自动绑定（已接入 `unimate-pipeline.sh` 第 0 步）**：
+- 通用入口：`bash pipelines/unimate/scripts/unimate-auto-rig.sh --input <网格.fbx|glb> [--kind auto|humanoid|quadruped] [--out <目录>]`
+  （Python：`pipelines/unimate/tools/auto_rig.py`，会先 `--check-only` 探测有没有骨架：已有骨架默认跳过，`--force` 重绑；
+  Blender 由 `--blender` / `AUTO_RIG_BLENDER` / PATH 里的 `blender` 提供，WSL 下 UniMate 环境的 blender shim 即可）。
+- 实现在 `tools/blender/auto_rig.py`：网格 → 量腿/臂/脚簇 + 比例模板（`--kind auto`）→ 权重
+  （侧别 + 腿髋水平距离门控 + 沿边 18 轮平滑；热扩散失败或补点后都走平滑）→ 四道闸门
+  （无权重/权重和/影响数/逐骨 30° 拉伸）→ `<名>_rigged.glb` + `<名>_rig_report.json`，输出默认 `outputs/rig/<名字>_auto/`。
+- 人形骨架是 Mixamo 22 标准骨名（`Hips, Spine, Spine1, Spine2, Neck, Head, LeftShoulder..LeftHand, LeftUpLeg..LeftToeBase` + 右侧）；
+  T-pose 时手臂按肩高带横向展开量出（X_Bot 实测），垂臂时用比例模板；腿按脚簇定位。四足 18 根（root/spine/chest/neck/head/tail + 4×3 腿骨）。
+- 阈值 p99≤1.30、max≤3.50（按 alpaca 参考绑定 2.27/9.51 校准）；闸门不过 exit 非零、pipeline 停下并提示外部工具。
+- 2026-12-17 实测（`--kind auto`）：
+  · X_Bot.fbx（T-pose，有旧骨架 65→重绑 22）：humanoid，p99 1.04 / max 1.94（nearest-bone-smooth）
+  · 网格版 X_Bot（无骨架）：humanoid，p99 1.05 / max 1.46（heat+patch+平滑）
+  · alpaca.glb：quadruped，p99 1.08 / max 2.95；Dog_001_character.fbx：quadruped，p99 1.07 / max 1.26
+- 管线实测（WSL / UniMate bpy 4.0）：`--input tmp/meshonly_xbot.glb --name test_auto_xbot --stop-after rig`
+  → 自动绑定 22 根 Mixamo 名 → 体检通过 → rig_preprocess `fits=True`（face_pair thigh）；
+  `meshonly_alpaca.glb --exp-dir models/unimate_uniml3d_f60_v3 --stop-after rig` → 18 根、`fits=True`。
+- 观感材料：合成步态 MP4 在 `outputs/rig/auto_rig_test/{alpaca,X_Bot,Dog_001}_gait.mp4`
+  （录制工具 `tools/blender/auto_rig_preview_mp4.py`）；**观感仍待用户确认**。
+- 已知边界：只支持人形/四足；T-pose/垂臂按高度带的横向展宽自动选（A-pose 可能落垂臂模板）；
+  人形腿/脚位置来自脚簇，骨架是代理级别（无手指/表情）；四足前后端用最高 15% 顶点（头）判前。
+- 路线与实测记录见 [`docs/自动绑定路线评估.md`](docs/自动绑定路线评估.md)。
 
 **四足特别提醒**：前腿按手臂标签（`Shoulder` / `Upper Arm` / `Forearm` / `Hand`），
 后腿按腿标签（`Thigh` / `Shin` / `Foot` / `Toe`），朝向对仍取左右大腿。
@@ -377,7 +387,7 @@ bash pipelines/unimate/scripts/unimate-import-clip.sh \
 
 ## 6. 从零到出片
 
-前提：**资产已经绑定好**（没绑定先看第 5 节）。
+资产可以是已绑定的 armature+蒙皮，也可以是**只有网格的 FBX/GLB**：`unimate-pipeline.sh` 会先自动绑定（见 §5.4）；不想自动绑定加 `--no-auto-rig`，或先用 `unimate-auto-rig.sh` 单独绑。
 
 ```bash
 cp config.example.env config.env      # 填 UNIMATE_HOME / UNIMATE_PYTHON
@@ -408,7 +418,7 @@ bash pipelines/unimate/scripts/unimate-loop.sh --samples outputs/samples/<资产
 | 必须有 `blender` 命令 | UniMate 的导出脚本写死调用它；没有装 Blender 就用 shim |
 | 模型吃的是**标签**不是骨名 | 标签错 = 动作错；每个资产都要看 `preview.png` 和 `REVIEW.md` |
 | 动作是原地（in-place） | 位移交给引擎；不要期待根位移 |
-| **资产必须已经绑定** | 本工程不建骨、不算权重；只有网格没有骨架的资产无处可动（第 5 节） |
+| **资产要有骨架，或交给管线自动绑定** | 人形/四足可自动绑定（§5.4）；鸟/蛇/多足等自动绑定不支持，仍需外部绑定（第 5 节） |
 
 ## 8. 排错速查
 
@@ -474,7 +484,7 @@ python core/action_index.py
 
 - 改完先跑 **冒烟测试**：`bash tests/smoke.sh`（59 项断言，约 8 秒；UniMate 解释器）。
   动了 `Motion2MixamoRig/` 再补跑一遍 m2mr 侧：
-  `AIGenAnimPrj\.venv_m2mr\Scripts\python.exe tests/smoke.py`（106 项，含第 7/8/9 节动补、ExMR、FootMR、手部/面部工具与契约标记断言）。
+  `AIGenAnimPrj\.venv_m2mr\Scripts\python.exe tests/smoke.py`（109 项，含第 7/8/9 节动补、ExMR、FootMR、手部/面部与自动绑定工具断言）。
   再跑 `AIGenAnimPrj\.venv_m2mr\Scripts\python.exe tests/slow.py`（8 项指标基线：腿抖/足扭/切换顿挫/
   手指/穿模/落地，不跑推理；数字漂了就说明改动有副作用，见 §11.7）。
   覆盖：关节识别、循环检测（合成周期数据）、静止保护、切循环语义、模块边界、
@@ -624,7 +634,7 @@ Set-Location 'H:\aiworks\motionPrj\Motion2MixamoRig_fork'
 ### 11.7 测试（改完必跑）
 
 ```powershell
-$py tests\smoke.py        # 106 项，含第 7 节动补 + 第 8/9 节 ExMR、FootMR、手部/面部工具断言，约 10 秒
+$py tests\smoke.py        # 109 项，含第 7 节动补 + 第 8/9 节 ExMR、FootMR、手部/面部/自动绑定工具断言，约 10 秒
 $py tests\slow.py         # 8 项指标基线（腿抖/足扭/切换顿挫/手指/穿模/落地），不跑推理
 bash tests/smoke.sh        # UniMate 侧 59 项；动补那节会 [skip]
 ```
@@ -737,7 +747,7 @@ MANO 手指（或写进 `skeleton_motion.npz`）。默认按非镜像视频交�
 `--hands-model` 与 `--face-run`：`--capture-run` 的 `skeleton_motion.npz` 有 `hand_valid` 时自动写 `hands`
 （model/左/右帧数），`--face-run` 的 `meta.json` 自动写 `face`（model/帧数/检出比/blendshape 数）。
 
-**回归（M5）**：`tests/smoke.py` 106 项全绿；`tests/slow.py --face-run <面捕目录>` 新增 4 项面部阈值
+**回归（M5）**：`tests/smoke.py` 当时 106 项全绿（现 109 项）；`tests/slow.py --face-run <面捕目录>` 新增 4 项面部阈值
 （覆盖率≥50%、无 NaN 且在 0~1、抖动 p99≤0.15、活动幅度≥0.02）。
 
 **不采用 ViDiHand2**（仓库/HF 未声明许可，且是 5B 扩散模型）；WiLoR 为备选未接入。

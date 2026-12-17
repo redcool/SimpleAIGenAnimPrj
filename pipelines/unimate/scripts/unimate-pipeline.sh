@@ -1,5 +1,5 @@
 #!/bin/bash
-# 一条龙：体检 -> (超标才精简) -> rig_preprocess -> 采样 -> 导出 GLB/FBX
+# 一条龙：[无骨骼自动绑定] -> 体检 -> (超标才精简) -> rig_preprocess -> 采样 -> 导出 GLB/FBX
 # 每一步都先判断能不能跳过。
 #
 # 用法：
@@ -7,8 +7,11 @@
 #   bash pipelines/unimate/scripts/unimate-pipeline.sh --input robot.fbx --name robot \
 #       --prompt "An object walks forward." --prompt "An object runs forward." --reps 2
 #   bash pipelines/unimate/scripts/unimate-pipeline.sh --input a.fbx --drop "Finger|Twist" --max-joints 71
+#   bash pipelines/unimate/scripts/unimate-pipeline.sh --input mesh_only.glb --rig-kind quadruped
 #
-#   --input <file>       rigged GLB / glTF / FBX（必填）
+#   --input <file>       rigged GLB / glTF / FBX（必填）；没有骨骼的网格会自动绑定后再走流程
+#   --rig-kind <k>       auto|humanoid|quadruped：无骨骼时自动绑定的骨架类型（默认 auto）
+#   --no-auto-rig        不自动绑定（输入没有骨骼时体检直接报错）
 #   --name <str>         资产名，默认由文件名推出来
 #   --exp-dir <dir>      权重目录，默认 config.env 的 UNIMATE_EXP
 #   --prompt <str>       可重复；默认 待机/走/跑 三条
@@ -26,6 +29,7 @@ source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../core/env.sh"
 
 INPUT=""; NAME=""; PROMPTS=(); DROPS=(); KEEPS=()
 MAX_JOINTS=71; TARGET_JOINTS=""; REPS=3; FORCE=0; DRY=0; STOP_AFTER=""; OUT_SAMPLES=""
+RIG_KIND="auto"; AUTO_RIG=1
 
 need_val() { [ $# -ge 2 ] || { echo "参数 $1 需要一个值" >&2; exit 2; }; }
 while [ $# -gt 0 ]; do
@@ -41,6 +45,8 @@ while [ $# -gt 0 ]; do
     --reps)          need_val "$@"; REPS="$2"; shift 2 ;;
     --out)           need_val "$@"; OUT_SAMPLES="$2"; shift 2 ;;
     --stop-after)    need_val "$@"; STOP_AFTER="$2"; shift 2 ;;
+    --rig-kind)      need_val "$@"; RIG_KIND="$2"; shift 2 ;;
+    --no-auto-rig)   AUTO_RIG=0; shift ;;
     --force)         FORCE=1; shift ;;
     --dry-run)       DRY=1; shift ;;
     -h|--help)       sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -72,8 +78,52 @@ mkdir -p "$TMP"
 
 run() { if [ "$DRY" = 1 ]; then echo "  [dry-run] $*"; return 0; fi; echo "  \$ $*"; "$@"; }
 
+ORIGINAL_INPUT="$INPUT"
+# ---------------- 0. 没有骨骼就自动绑定 ----------------
+if [ "$AUTO_RIG" = 1 ]; then
+  PROBE_OUT=$("$PY" "$TOOLS/auto_rig.py" --input "$INPUT" --check-only 2>/dev/null | tail -1)
+  case "$PROBE_OUT" in
+    mesh_only)
+      AUTO_OUT="$RIGS_HOME/${NAME}_auto"
+      echo
+      echo "== [0/5] 自动绑定（输入没有骨骼，kind=$RIG_KIND）"
+      if [ "$DRY" = 1 ]; then
+        echo "  [dry-run] $PY $TOOLS/auto_rig.py --input $INPUT --kind $RIG_KIND --out $AUTO_OUT --name $NAME"
+        echo "  （dry-run 到自动绑定为止；真正跑时会用绑定结果继续体检）"
+        exit 0
+      fi
+      RIG_LOG="$TMP/auto_rig.log"
+      if ! "$PY" "$TOOLS/auto_rig.py" --input "$INPUT" --kind "$RIG_KIND" --out "$AUTO_OUT" --name "$NAME" > "$RIG_LOG" 2>&1; then
+        tail -20 "$RIG_LOG" >&2
+        echo "自动绑定失败，停止。日志：$RIG_LOG" >&2
+        exit 6
+      fi
+      tail -4 "$RIG_LOG"
+      NEW_INPUT=$(grep -E '^AUTO_RIG_OUTPUT:' "$RIG_LOG" | tail -1 | sed 's/^AUTO_RIG_OUTPUT:[[:space:]]*//')
+      if [ -z "$NEW_INPUT" ] || [ ! -f "$NEW_INPUT" ]; then
+        echo "自动绑定完成但读不到输出文件（$RIG_LOG）" >&2
+        exit 6
+      fi
+      INPUT="$NEW_INPUT"
+      echo "  绑定产物: $INPUT"
+      ;;
+    skeleton*)
+      echo
+      echo "== [0/5] 自动绑定：跳过（已有骨骼：${PROBE_OUT#skeleton }）"
+      ;;
+    *)
+      echo "自动绑定探测输出看不懂：$PROBE_OUT；单独跑 $PY $TOOLS/auto_rig.py --input $INPUT --check-only 排查" >&2
+      exit 6
+      ;;
+  esac
+else
+  echo
+  echo "== [0/5] 自动绑定：跳过（--no-auto-rig）"
+fi
+
 echo "============================================================"
-echo "资产    : $INPUT"
+echo "资产    : $ORIGINAL_INPUT"
+[ "$INPUT" != "$ORIGINAL_INPUT" ] && echo "绑定产物: $INPUT"
 echo "名称    : $NAME"
 echo "权重    : $EXP_DIR"
 echo "关节上限: $MAX_JOINTS    目标关节: $TARGET（$TARGET_WHY）"

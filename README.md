@@ -26,9 +26,10 @@
 
 ## 快速开始 A：UniMate（模型生成动作）
 
-**前提：模型已经绑定好**（一个 armature + 蒙皮网格）。
-UniMate 不做自动绑骨/蒙皮，绑定要在外部工具里完成——用什么工具、怎么接进来，见
-[AGENTS.md](AGENTS.md) 第 5 节。
+**前提：模型有骨架（armature + 蒙皮网格），或者只有网格也行。**
+UniMate 本身不做自动绑骨；本工程在 `unimate-pipeline.sh` 体检前会检查骨骼，没有骨骼就自动绑定
+（人形输出 Mixamo 22 标准骨名，四足 18 根；`--kind auto`，`--no-auto-rig` 可关）。
+自动绑定不支持的形体（鸟/蛇/多足等）仍用外部工具，见 [AGENTS.md](AGENTS.md) 第 5 节。
 
 ```bash
 # 1. 配置（config.env 不入库）
@@ -45,8 +46,10 @@ bash pipelines/unimate/scripts/unimate-inspect.sh --input /path/to/model.fbx --n
 #    超限先精简（Mixamo 绑定用 --mode mixamo，其它骨架用 --drop 正则）
 bash pipelines/unimate/scripts/unimate-simplify.sh --input /path/to/model.fbx --mode mixamo
 
-# 4. 一条龙：体检 -> 精简 -> 打标签 -> 采样 -> 导出
+# 4. 一条龙：[无骨骼自动绑定] -> 体检 -> 精简 -> 打标签 -> 采样 -> 导出
+#    没有骨骼的网格（FBX/GLB）可直接给，自动绑定产物落 outputs/rig/<名>_auto/
 bash pipelines/unimate/scripts/unimate-pipeline.sh --input /path/to/model.fbx --reps 3
+#    单独只做绑定：bash pipelines/unimate/scripts/unimate-auto-rig.sh --input mesh.glb --kind auto
 #    四足/动物/机器人（非 Mixamo 22 关节人体）要换成通用权重：
 #    ... --exp-dir models/unimate_uniml3d_f60_v3
 

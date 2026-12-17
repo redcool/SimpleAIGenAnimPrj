@@ -1,12 +1,17 @@
-"""自动绑定 v0：网格 -> 模板骨架 -> 自动权重 -> 闸门报告（headless Blender）。
+"""自动绑定：网格 -> 骨架 -> 自动权重 -> 闸门报告（headless Blender / bpy）。
 
-跑法（Windows）：
+一般由上层工具 `pipelines/unimate/tools/auto_rig.py` 调用；也可以直接跑：
 
     blender -b --factory-startup --python tools/blender/auto_rig.py -- \\
-        --input assets/xxx.glb --kind quadruped --out outputs/rig/xxx_auto
+        --input assets/xxx.glb --kind auto --out outputs/rig/xxx_auto
+    blender -b --factory-startup --python tools/blender/auto_rig.py -- --check --input assets/xxx.glb
+
+`--check` 只探测有没有骨架（输出 `AUTO_RIG_PROBE {...}`）；`--kind auto` 按底部有多少团脚
+判断人形（2）还是四足（4+）。人形骨架输出 Mixamo 22 个标准骨名（UniMate 人体权重可直接吃）；
+四足 18 根。输入里自带的旧骨架会被删掉，只保留网格。
 
 设计取舍见 docs/自动绑定路线评估.md §9：Blender 负责「执行」（建骨、权重、导出），
-关节位置用**比例模板 + 包围盒**给初值。输入里自带的旧骨架会被删掉，只保留网格。
+关节位置用**比例模板 + 网格量出来的脚簇/臂展**给初值。
 """
 
 from __future__ import annotations
@@ -23,28 +28,31 @@ from mathutils import Matrix, Vector
 
 LOGGER = logging.getLogger("auto_rig")
 
-# 人形 22 关节：名字、父级、按身高比例的 head->tail（x 为横向偏移，随身高缩放）
+# 人形 22 关节：用 Mixamo 标准骨名（UniMate 人体专用权重按这套名字校验与打标签），
+# 三元组是 (横向, 高度, 前后)，随身高缩放；面朝 -Y 时左手在 +X。
 HUMANOID_BONES = [
-    ("hips", None, (0.0, 0.53, 0.0), (0.0, 0.60, 0.0)),
-    ("spine", "hips", (0.0, 0.60, 0.0), (0.0, 0.72, 0.0)),
-    ("chest", "spine", (0.0, 0.72, 0.0), (0.0, 0.80, 0.0)),
-    ("neck", "chest", (0.0, 0.80, 0.0), (0.0, 0.86, 0.0)),
-    ("head", "neck", (0.0, 0.86, 0.0), (0.0, 0.98, 0.0)),
-    # 角色面朝 -Y 时，左手在 +X（Blender / Mixamo 约定），左腿同理。
-    ("left_shoulder", "chest", (0.04, 0.78, 0.0), (0.14, 0.78, 0.0)),
-    ("left_arm", "left_shoulder", (0.14, 0.78, 0.0), (0.18, 0.60, 0.0)),
-    ("left_forearm", "left_arm", (0.18, 0.60, 0.0), (0.20, 0.46, 0.0)),
-    ("left_hand", "left_forearm", (0.20, 0.46, 0.0), (0.21, 0.40, 0.0)),
-    ("right_shoulder", "chest", (-0.04, 0.78, 0.0), (-0.14, 0.78, 0.0)),
-    ("right_arm", "right_shoulder", (-0.14, 0.78, 0.0), (-0.18, 0.60, 0.0)),
-    ("right_forearm", "right_arm", (-0.18, 0.60, 0.0), (-0.20, 0.46, 0.0)),
-    ("right_hand", "right_forearm", (-0.20, 0.46, 0.0), (-0.21, 0.40, 0.0)),
-    ("left_thigh", "hips", (0.07, 0.53, 0.0), (0.08, 0.30, 0.0)),
-    ("left_shin", "left_thigh", (0.08, 0.30, 0.0), (0.08, 0.08, 0.0)),
-    ("left_foot", "left_shin", (0.08, 0.08, 0.0), (0.08, 0.01, -0.08)),
-    ("right_thigh", "hips", (-0.07, 0.53, 0.0), (-0.08, 0.30, 0.0)),
-    ("right_shin", "right_thigh", (-0.08, 0.30, 0.0), (-0.08, 0.08, 0.0)),
-    ("right_foot", "right_shin", (-0.08, 0.08, 0.0), (-0.08, 0.01, -0.08)),
+    ("Hips", None, (0.0, 0.53, 0.0), (0.0, 0.60, 0.0)),
+    ("Spine", "Hips", (0.0, 0.60, 0.0), (0.0, 0.665, 0.0)),
+    ("Spine1", "Spine", (0.0, 0.665, 0.0), (0.0, 0.73, 0.0)),
+    ("Spine2", "Spine1", (0.0, 0.73, 0.0), (0.0, 0.80, 0.0)),
+    ("Neck", "Spine2", (0.0, 0.80, 0.0), (0.0, 0.86, 0.0)),
+    ("Head", "Neck", (0.0, 0.86, 0.0), (0.0, 0.98, 0.0)),
+    ("LeftShoulder", "Spine2", (0.04, 0.78, 0.0), (0.14, 0.78, 0.0)),
+    ("LeftArm", "LeftShoulder", (0.14, 0.78, 0.0), (0.18, 0.60, 0.0)),
+    ("LeftForeArm", "LeftArm", (0.18, 0.60, 0.0), (0.20, 0.46, 0.0)),
+    ("LeftHand", "LeftForeArm", (0.20, 0.46, 0.0), (0.21, 0.40, 0.0)),
+    ("RightShoulder", "Spine2", (-0.04, 0.78, 0.0), (-0.14, 0.78, 0.0)),
+    ("RightArm", "RightShoulder", (-0.14, 0.78, 0.0), (-0.18, 0.60, 0.0)),
+    ("RightForeArm", "RightArm", (-0.18, 0.60, 0.0), (-0.20, 0.46, 0.0)),
+    ("RightHand", "RightForeArm", (-0.20, 0.46, 0.0), (-0.21, 0.40, 0.0)),
+    ("LeftUpLeg", "Hips", (0.07, 0.53, 0.0), (0.08, 0.30, 0.0)),
+    ("LeftLeg", "LeftUpLeg", (0.08, 0.30, 0.0), (0.08, 0.08, 0.0)),
+    ("LeftFoot", "LeftLeg", (0.08, 0.08, 0.0), (0.08, 0.02, -0.05)),
+    ("LeftToeBase", "LeftFoot", (0.08, 0.02, -0.05), (0.08, 0.01, -0.10)),
+    ("RightUpLeg", "Hips", (-0.07, 0.53, 0.0), (-0.08, 0.30, 0.0)),
+    ("RightLeg", "RightUpLeg", (-0.08, 0.30, 0.0), (-0.08, 0.08, 0.0)),
+    ("RightFoot", "RightLeg", (-0.08, 0.08, 0.0), (-0.08, 0.02, -0.05)),
+    ("RightToeBase", "RightFoot", (-0.08, 0.02, -0.05), (-0.08, 0.01, -0.10)),
 ]
 
 # 四足 20 关节：沿 +X 为前，-X 为后，Z 向上；坐标为 (前后, 高度, 横向) 的比例
@@ -71,17 +79,43 @@ QUADRUPED_BONES = [
 
 
 def parse_args() -> argparse.Namespace:
-    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-    parser = argparse.ArgumentParser(description="网格自动绑定 v0")
+    # Blender 原生调用有 `--`；WSL 里的 blender shim 会把 `--` 去掉，两种都要能解析。
+    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
+    parser = argparse.ArgumentParser(description="网格自动绑定")
     parser.add_argument("--input", required=True)
-    parser.add_argument("--kind", choices=("humanoid", "quadruped"), default="humanoid")
-    parser.add_argument("--out", required=True)
+    parser.add_argument("--kind", choices=("auto", "humanoid", "quadruped"), default="auto")
+    parser.add_argument("--out", default=None)
     parser.add_argument("--name", default=None)
+    parser.add_argument("--check", action="store_true", help="只探测有没有骨架")
     return parser.parse_args(argv)
+
+
+def probe_file(path: Path) -> dict:
+    """探测输入有没有骨架：输出 JSON（不修改输入）。"""
+    if not path.is_file():
+        raise SystemExit(f"找不到文件：{path}")
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    if path.suffix.lower() == ".fbx":
+        bpy.ops.import_scene.fbx(filepath=str(path))
+    elif path.suffix.lower() in (".glb", ".gltf"):
+        bpy.ops.import_scene.gltf(filepath=str(path))
+    else:
+        raise SystemExit(f"不支持的格式：{path}（要 .fbx / .glb / .gltf）")
+    armatures = [o for o in bpy.data.objects if o.type == "ARMATURE"]
+    meshes = [o for o in bpy.data.objects if o.type == "MESH"]
+    return {
+        "input": str(path),
+        "has_skeleton": bool(armatures),
+        "armatures": len(armatures),
+        "bones": [len(a.data.bones) for a in armatures],
+        "meshes": len(meshes),
+        "primary_vertices": max((len(m.data.vertices) for m in meshes), default=0),
+    }
 
 
 def import_mesh(path: Path) -> list:
     """导入网格并删掉自带骨架，只留一个 mesh 对象。"""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
     if path.suffix.lower() == ".fbx":
         bpy.ops.import_scene.fbx(filepath=str(path))
     else:
@@ -190,6 +224,111 @@ def _components_2d(points: np.ndarray, cells: int = 30, min_count: int = 4) -> l
             components.append(members)
     components.sort(key=len, reverse=True)
     return components
+
+
+def foot_clusters(coords) -> list:
+    """最低切片里按 XY 连通域找脚（返回 3D 点集群，按点数从大到小）。"""
+    coords = np.asarray(coords).reshape(-1, 3)
+    values = coords[:, 2]
+    low, high = float(values.min()), float(values.max())
+    for fraction in (0.06, 0.10, 0.15, 0.22, 0.30, 0.40):
+        cut = low + (high - low) * fraction
+        feet = coords[values <= cut]
+        if len(feet) < 32:
+            continue
+        members = _components_2d(feet[:, [0, 1]], cells=30, min_count=max(4, len(feet) // 100))
+        if members:
+            return [feet[index] for index in members]
+    return []
+
+
+def detect_kind(coords) -> str:
+    """按最低切片的脚团数判断：2 团 = 人形，3+ 团 = 四足；看不清再看高宽比。"""
+    count = len(foot_clusters(coords))
+    if count >= 3:
+        return "quadruped"
+    if count == 2:
+        return "humanoid"
+    coords = np.asarray(coords).reshape(-1, 3)
+    size = coords.max(axis=0) - coords.min(axis=0)
+    return "humanoid" if size[2] >= 0.8 * max(size[0], size[1]) else "quadruped"
+
+
+def humanoid_bones_from_mesh(coords) -> list:
+    """人形（Mixamo 22 名）：腿从两脚聚类量，T-pose 时手臂水平，否则垂臂模板。"""
+    coords = np.asarray(coords).reshape(-1, 3)
+    low = float(coords[:, 2].min())
+    high = float(coords[:, 2].max())
+    height = max(high - low, 1e-6)
+    center = (coords.min(axis=0) + coords.max(axis=0)) / 2.0
+    cx, cy = float(center[0]), float(center[1])
+
+    def p(x, y, frac):
+        return (float(x), float(y), low + height * frac)
+
+    # 腿：取左右两团脚；缺一侧就按对称补
+    left_center = right_center = None
+    for cluster in foot_clusters(coords):
+        mean_x = float(cluster[:, 0].mean())
+        mean_y = float(cluster[:, 1].mean())
+        entry = (mean_x, mean_y, len(cluster))
+        if mean_x >= cx:
+            if left_center is None or entry[2] > left_center[2]:
+                left_center = entry
+        elif right_center is None or entry[2] > right_center[2]:
+            right_center = entry
+    if left_center is not None and right_center is None:
+        right_center = (2 * cx - left_center[0], left_center[1], left_center[2])
+    if right_center is not None and left_center is None:
+        left_center = (2 * cx - right_center[0], right_center[1], right_center[2])
+    if left_center is None or right_center is None:
+        left_center = (cx + 0.07 * height, cy, 0)
+        right_center = (cx - 0.07 * height, cy, 0)
+
+    bones = [
+        ("Hips", None, p(cx, cy, 0.53), p(cx, cy, 0.60)),
+        ("Spine", "Hips", p(cx, cy, 0.60), p(cx, cy, 0.665)),
+        ("Spine1", "Spine", p(cx, cy, 0.665), p(cx, cy, 0.73)),
+        ("Spine2", "Spine1", p(cx, cy, 0.73), p(cx, cy, 0.80)),
+        ("Neck", "Spine2", p(cx, cy, 0.80), p(cx, cy, 0.86)),
+        ("Head", "Neck", p(cx, cy, 0.86), p(cx, cy, 0.98)),
+    ]
+    for side, leg in (("Left", left_center), ("Right", right_center)):
+        lx, ly = leg[0], leg[1]
+        bones += [
+            (f"{side}UpLeg", "Hips", p(lx, ly, 0.53), p(lx, ly, 0.30)),
+            (f"{side}Leg", f"{side}UpLeg", p(lx, ly, 0.30), p(lx, ly, 0.08)),
+            (f"{side}Foot", f"{side}Leg", p(lx, ly, 0.08), p(lx, ly - 0.05 * height, 0.02)),
+            (f"{side}ToeBase", f"{side}Foot", p(lx, ly - 0.05 * height, 0.02), p(lx, ly - 0.10 * height, 0.01)),
+        ]
+
+    # 手臂：肩高带横向展开够宽就是 T-pose（如 Mixamo 默认 T-pose 角色）
+    band = coords[(coords[:, 2] >= low + 0.68 * height) & (coords[:, 2] <= low + 0.90 * height)]
+    width = float(np.ptp(band[:, 0])) if len(band) else 0.0
+    if width > 0.60 * height:
+        reach = float(np.max(np.abs(band[:, 0] - cx)))
+        arm_points = band[np.abs(band[:, 0] - cx) > 0.5 * reach]
+        arm_z = float(arm_points[:, 2].mean()) if len(arm_points) else low + 0.78 * height
+        arm_y = float(arm_points[:, 1].mean()) if len(arm_points) else cy
+        fractions = ((0.08, 0.28), (0.28, 0.60), (0.60, 0.84), (0.84, 1.0))
+        names = ("Shoulder", "Arm", "ForeArm", "Hand")
+        for sign, side in ((1.0, "Left"), (-1.0, "Right")):
+            parent = "Spine2"
+            for name, (a, b) in zip(names, fractions):
+                bone_name = f"{side}{name}"
+                head = (cx + sign * a * reach, arm_y, arm_z)
+                tail = (cx + sign * b * reach, arm_y, arm_z)
+                bones.append((bone_name, parent, head, tail))
+                parent = bone_name
+    else:
+        for side, sign in (("Left", 1.0), ("Right", -1.0)):
+            bones += [
+                (f"{side}Shoulder", "Spine2", p(cx + sign * 0.04 * height, cy, 0.78), p(cx + sign * 0.14 * height, cy, 0.78)),
+                (f"{side}Arm", f"{side}Shoulder", p(cx + sign * 0.14 * height, cy, 0.78), p(cx + sign * 0.18 * height, cy, 0.60)),
+                (f"{side}ForeArm", f"{side}Arm", p(cx + sign * 0.18 * height, cy, 0.60), p(cx + sign * 0.20 * height, cy, 0.46)),
+                (f"{side}Hand", f"{side}ForeArm", p(cx + sign * 0.20 * height, cy, 0.46), p(cx + sign * 0.21 * height, cy, 0.40)),
+            ]
+    return bones
 
 
 def front_sign(coords, up: int, fwd: int) -> float:
@@ -430,7 +569,11 @@ def build_armature(name: str, kind: str, box: dict, coords=None):
 
     table = HUMANOID_BONES if kind == "humanoid" else QUADRUPED_BONES
     created_bones = {}
-    dynamic = quadruped_bones_from_mesh(coords) if (kind == "quadruped" and coords is not None) else None
+    if coords is not None:
+        dynamic = (quadruped_bones_from_mesh(coords) if kind == "quadruped"
+                   else humanoid_bones_from_mesh(coords))
+    else:
+        dynamic = None
     if dynamic:
         table = dynamic
         for bone_name, parent, head, tail in table:
@@ -495,8 +638,54 @@ def bind(mesh, arm) -> str:
         patch_unweighted(mesh, arm)
         method = "heat+patch"
 
+    # 补出来的 1.0 权重是硬分界（实测手部边界 max 5.26x）；跟兜底路径一样沿边平滑。
+    smooth_existing_weights(mesh, arm, iterations=18)
     normalize_and_prune(mesh, max_influences=4)
     return method
+
+
+def smooth_existing_weights(mesh, arm, iterations: int = 18) -> None:
+    """沿网格边平滑 Blender 自动权重（结果写回顶点组，最多 4 个影响）。"""
+    bone_names = [bone.name for bone in arm.data.bones]
+    column = {name: index for index, name in enumerate(bone_names)}
+    groups = {g.name: g for g in mesh.vertex_groups}
+    for name in bone_names:
+        if name not in groups:
+            groups[name] = mesh.vertex_groups.new(name=name)
+    group_name_by_index = {g.index: g.name for g in mesh.vertex_groups}
+    count = len(mesh.data.vertices)
+    weights = np.zeros((count, len(bone_names)), dtype=float)
+    for vertex in mesh.data.vertices:
+        for element in vertex.groups:
+            name = group_name_by_index.get(element.group)
+            if name in column and element.weight > 0.0:
+                weights[vertex.index, column[name]] = element.weight
+    edges = np.array([list(edge.vertices) for edge in mesh.data.edges], dtype=int)
+    if len(edges) and iterations > 0:
+        degree = np.zeros(count, dtype=float)
+        np.add.at(degree, edges[:, 0], 1)
+        np.add.at(degree, edges[:, 1], 1)
+        degree = np.maximum(degree, 1.0)
+        for _iteration in range(iterations):
+            neighbour = np.zeros_like(weights)
+            np.add.at(neighbour, edges[:, 0], weights[edges[:, 1]])
+            np.add.at(neighbour, edges[:, 1], weights[edges[:, 0]])
+            weights = 0.5 * weights + 0.5 * (neighbour / degree[:, None])
+    for index in range(count):
+        row = weights[index]
+        if row.sum() <= 0:
+            continue
+        top = np.argsort(row)[-4:]
+        kept = np.zeros_like(row)
+        kept[top] = row[top]
+        kept[kept < 0.005] = 0.0
+        weights[index] = kept / max(kept.sum(), 1e-9)
+    for name in bone_names:
+        groups[name].remove(list(range(count)))
+    for name, index in column.items():
+        values = weights[:, index]
+        for vertex_index in np.nonzero(values > 0.0)[0]:
+            groups[name].add([int(vertex_index)], float(values[vertex_index]), "REPLACE")
 
 
 def coverage(mesh, arm) -> float:
@@ -572,14 +761,16 @@ def _bone_class(name: str) -> tuple:
 
     名字来自我们自己的两套模板，所以直接按名字分类比按坐标猜稳。
     """
-    side = 1 if "left" in name else (-1 if "right" in name else 0)
-    if "front_" in name or "hind_" in name or "thigh" in name or "shin" in name or name.endswith("_foot"):
+    lower = name.lower()
+    side = 1 if "left" in lower else (-1 if "right" in lower else 0)
+    leg_tokens = ("front_", "hind_", "upleg", "thigh", "shin", "calf", "foot", "toe")
+    if lower.endswith("leg") or any(token in lower for token in leg_tokens):
         kind = "leg"
-    elif any(token in name for token in ("shoulder", "_arm", "forearm", "_hand")):
+    elif any(token in lower for token in ("shoulder", "arm", "hand")):
         kind = "arm"
     else:
         kind = "body"
-    end = "front" if "front" in name else ("hind" if "hind" in name else "")
+    end = "front" if "front" in lower else ("hind" if "hind" in lower else "")
     return kind, side, end
 
 
@@ -616,7 +807,9 @@ def fallback_weights(mesh, arm) -> None:
         # 肚皮中段远离前后腿，不该吃腿骨权重（实测那里是 2.6x 拉伸的来源）。
         leg_gate = max(0.35 * leg_spacing, 1e-6)
         for name, head, tail, kind, side, end in bones:
-            if kind == "leg" and (name.endswith("upper") or "thigh" in name):
+            lower_name = name.lower()
+            if kind == "leg" and (lower_name.endswith("upper") or "thigh" in lower_name
+                                    or lower_name.endswith("upleg")):
                 leg_anchor[(side, end)] = np.array([head.x, head.y])
 
     def distance(point, head, tail):
@@ -728,7 +921,8 @@ def bend_gate(mesh, arm, degrees: float = 30.0) -> dict:
     worst_max = 0.0
     per_bone = {}
     for pose_bone in arm.pose.bones:
-        if pose_bone.name in ("hips", "root", "spine", "chest", "neck", "head", "tail"):
+        if pose_bone.name.lower() in ("hips", "root", "spine", "spine1", "spine2", "chest",
+                                      "neck", "head", "tail"):
             continue
         pose_bone.rotation_mode = "XYZ"
         # 绕骨骼局部 X 轴弯曲（Y 是沿骨方向，转它是拧）
@@ -751,6 +945,12 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="[%(name)s] %(message)s", stream=sys.stdout)
     args = parse_args()
     source = Path(args.input).expanduser().resolve()
+    if args.check:
+        info = probe_file(source)
+        print("AUTO_RIG_PROBE " + json.dumps(info, ensure_ascii=False), flush=True)
+        return 0
+    if not args.out:
+        raise SystemExit("缺少 --out")
     out_dir = Path(args.out).expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     name = args.name or source.stem
@@ -758,9 +958,13 @@ def main() -> int:
     LOGGER.info("导入 %s", source)
     mesh = import_mesh(source)
     box = measure(mesh)
+    kind = args.kind
+    if kind == "auto":
+        kind = detect_kind(box["coords"])
+        LOGGER.info("自动判断类型：%s", kind)
     LOGGER.info("网格：%d 顶点，高 %.3f，长 %.3f", len(mesh.data.vertices), box["height"], box["length"])
 
-    arm = build_armature(name, args.kind, box, coords=box["coords"])
+    arm = build_armature(name, kind, box, coords=box["coords"])
     method = bind(mesh, arm)
     gates = weight_gates(mesh)
     gates.update(bend_gate(mesh, arm))
@@ -774,7 +978,7 @@ def main() -> int:
 
     report = {
         "input": str(source),
-        "kind": args.kind,
+        "kind": kind,
         "bones": len(arm.data.bones),
         "vertices": len(mesh.data.vertices),
         "weight_method": method,
