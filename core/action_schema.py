@@ -75,8 +75,8 @@ def validate(meta: dict) -> list:
             continue
         if not isinstance(value, dict):
             problems.append("%s 应为对象，实际 %r" % (field, type(value).__name__))
-        elif "model" in value and not isinstance(value["model"], str):
-            problems.append("%s.model 应为字符串" % field)
+        elif not isinstance(value.get("model"), str) or not value.get("model", "").strip():
+            problems.append("%s.model 应为非空字符串" % field)
 
     return problems
 

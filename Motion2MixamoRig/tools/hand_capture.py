@@ -32,6 +32,8 @@ from pathlib import Path
 
 import numpy as np
 
+from mediapipe_model import ensure_model
+
 LOGGER = logging.getLogger("hand_capture")
 
 MODEL_URL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
@@ -47,33 +49,12 @@ def default_model_path() -> Path:
     return project_root() / "assets" / "weights" / "mediapipe" / MODEL_NAME
 
 
-def ensure_model(path: Path) -> Path:
-    """模型文件不在就下载（与 face_capture 同机制）。"""
-    if path.is_file() and path.stat().st_size > 100_000:
-        return path
-    import ssl
-    import urllib.request
-
-    path.parent.mkdir(parents=True, exist_ok=True)
-    LOGGER.info("下载 %s → %s", MODEL_URL, path)
-    context = ssl.create_default_context()
-    try:
-        import certifi
-        context = ssl.create_default_context(cafile=certifi.where())
-    except ImportError:
-        pass
-    with urllib.request.urlopen(MODEL_URL, context=context, timeout=120) as response:
-        data = response.read()
-    path.write_bytes(data)
-    return path
-
-
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="手部动捕（MediaPipe Hand Landmarker）")
     parser.add_argument("--video", required=True)
     parser.add_argument("--output-dir", default=None, help="默认 outputs/video_cap/<视频名>_hands")
     parser.add_argument("--model", default=None)
-    parser.add_argument("--num-hands", type=int, default=2)
+    parser.add_argument("--num-hands", type=int, default=2, help="最多检测几只手（>=1；输出固定左右两个槽）")
     parser.add_argument("--min-confidence", type=float, default=0.5)
     parser.add_argument("--max-frames", type=int, default=0)
     parser.add_argument("--mirrored", action="store_true", help="输入视频是镜像的（自拍）；默认不镜像")
@@ -102,11 +83,13 @@ def detect_hands(video: Path, arguments: argparse.Namespace):
     from mediapipe.tasks import python as mp_tasks
     from mediapipe.tasks.python import vision
 
-    model = ensure_model(Path(arguments.model) if arguments.model else default_model_path())
     capture = cv2.VideoCapture(str(video))
     if not capture.isOpened():
         raise SystemExit(f"打不开视频 {video}")
+    model = ensure_model(MODEL_URL, Path(arguments.model) if arguments.model else default_model_path())
     fps = float(capture.get(cv2.CAP_PROP_FPS) or 30.0)
+    if not (fps > 0 and fps < 1000):
+        fps = 30.0
     width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
     height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
 
@@ -123,6 +106,7 @@ def detect_hands(video: Path, arguments: argparse.Namespace):
     boxes = []
     presence = []
     scores = []
+    dropped_hands = 0
     frame_index = 0
     started = time.time()
     with vision.HandLandmarker.create_from_options(options) as landmarker:
@@ -144,6 +128,7 @@ def detect_hands(video: Path, arguments: argparse.Namespace):
             frame_boxes = np.zeros((2, 4), dtype=np.float32)
             frame_presence = np.zeros((2,), dtype=bool)
             frame_scores = np.zeros((2,), dtype=np.float32)
+            candidates = []
             for index, points in enumerate(result.hand_landmarks or []):
                 categories = result.handedness[index] if result.handedness else []
                 label = categories[0].category_name if categories else ""
@@ -151,10 +136,17 @@ def detect_hands(video: Path, arguments: argparse.Namespace):
                 # MediaPipe 按镜像输入假设给左右；非镜像视频要交换。
                 if not arguments.mirrored:
                     label = "Right" if label == "Left" else ("Left" if label == "Right" else label)
-                slot = 0 if label == "Left" else 1
-                if frame_presence[slot] and score <= frame_scores[slot]:
-                    continue
+                preferred = 0 if label == "Left" else (1 if label == "Right" else None)
                 packed = np.array([[p.x, p.y, p.z] for p in points], dtype=np.float32)
+                candidates.append((score, preferred, index, packed))
+            # 高分优先；标签冲突或未知标签时落到空槽，两只手都标同一侧也不会丢手。
+            candidates.sort(key=lambda item: item[0], reverse=True)
+            for score, preferred, index, packed in candidates:
+                order = ([preferred] if preferred is not None else []) + [slot for slot in (0, 1) if slot != preferred]
+                slot = next((candidate for candidate in order if not frame_presence[candidate]), None)
+                if slot is None:
+                    dropped_hands += 1
+                    continue
                 frame_landmarks[slot] = packed
                 if result.hand_world_landmarks and index < len(result.hand_world_landmarks):
                     frame_world[slot] = np.array(
@@ -182,6 +174,7 @@ def detect_hands(video: Path, arguments: argparse.Namespace):
         "boxes": np.asarray(boxes, dtype=np.float32),
         "presence": np.asarray(presence, dtype=bool),
         "scores": np.asarray(scores, dtype=np.float32),
+        "dropped_hands": dropped_hands,
         "elapsed": time.time() - started,
     }
 
@@ -191,7 +184,7 @@ def run_hamer(video: Path, boxes: np.ndarray, presence: np.ndarray, skeleton_pat
     """用 MediaPipe 的框给 HaMeR 裁切，得到 MANO 手指旋转（F,2,15,3,3）。"""
     import cv2
     from motion2mixamorig.extractors.hamer import (
-        BATCH, HAND_MODEL_NAME, HAND_POSE_CONVENTION, HamerHandModel, _blank_pose,
+        BATCH, HAND_MODEL_NAME, HAND_POSE_CONVENTION, HamerHandModel,
         append_hands, ensure_mano_npz,
     )
 
@@ -206,7 +199,8 @@ def run_hamer(video: Path, boxes: np.ndarray, presence: np.ndarray, skeleton_pat
         if skeleton_frames != frame_count:
             raise SystemExit(
                 f"skeleton 有 {skeleton_frames} 帧，手部有 {frame_count} 帧，对不上")
-    pose = _blank_pose(frame_count)
+    # 默认单位阵 = 无手指弯曲；只依赖公开常量，不 import fork 的私有辅助函数。
+    pose = np.tile(np.eye(3, dtype=np.float32), (frame_count, 2, 15, 1, 1))
     valid = np.zeros((frame_count, 2), dtype=bool)
     model: HamerHandModel | None = None
     pending: list = []
@@ -228,11 +222,14 @@ def run_hamer(video: Path, boxes: np.ndarray, presence: np.ndarray, skeleton_pat
         pending.clear()
 
     capture = cv2.VideoCapture(str(video))
+    if not capture.isOpened():
+        raise SystemExit(f"打不开视频 {video}")
     try:
         for frame_index in range(frame_count):
             ok, frame = capture.read()
             if not ok:
-                break
+                raise SystemExit(
+                    f"{video} 在第 {frame_index + 1} 帧提前结束（期望 {frame_count} 帧），放弃写手指")
             for slot, is_right in ((0, False), (1, True)):
                 if not presence[frame_index, slot]:
                     continue
@@ -267,6 +264,8 @@ def run_hamer(video: Path, boxes: np.ndarray, presence: np.ndarray, skeleton_pat
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="[%(name)s] %(message)s", stream=sys.stdout)
     arguments = parse_args()
+    if arguments.num_hands < 1:
+        raise SystemExit("--num-hands 至少为 1")
     video = Path(arguments.video).expanduser().resolve()
     if arguments.output_dir:
         out_dir = Path(arguments.output_dir).expanduser().resolve()
@@ -301,19 +300,25 @@ def main() -> int:
         "left_frames": left,
         "right_frames": right,
         "two_hands_frames": both,
+        "model_name": "mediapipe-hand-landmarker",
         "mirrored": bool(arguments.mirrored),
         "handedness_swapped": not bool(arguments.mirrored),
+        "dropped_hands": int(detected["dropped_hands"]),
     }
 
     if arguments.hamer or arguments.skeleton:
-        skeleton = Path(arguments.skeleton).expanduser().resolve() if arguments.skeleton else None
-        arrays = run_hamer(video, boxes, presence, skeleton, arguments)
-        np.save(out_dir / "hand_pose.npy", arrays["hand_pose"])
-        np.save(out_dir / "hand_valid.npy", arrays["hand_valid"])
-        meta["hamer"] = {
-            "frames_left": int(arrays["hand_valid"][:, 0].sum()),
-            "frames_right": int(arrays["hand_valid"][:, 1].sum()),
-        }
+        if not bool(presence.any()):
+            LOGGER.warning("没有检测到任何手，跳过 HaMeR 与 skeleton 写入（不覆盖已有手指数据）")
+            meta["hamer_skipped"] = "no_hands"
+        else:
+            skeleton = Path(arguments.skeleton).expanduser().resolve() if arguments.skeleton else None
+            arrays = run_hamer(video, boxes, presence, skeleton, arguments)
+            np.save(out_dir / "hand_pose.npy", arrays["hand_pose"])
+            np.save(out_dir / "hand_valid.npy", arrays["hand_valid"])
+            meta["hamer"] = {
+                "frames_left": int(arrays["hand_valid"][:, 0].sum()),
+                "frames_right": int(arrays["hand_valid"][:, 1].sum()),
+            }
 
     (out_dir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     LOGGER.info("输出目录 %s", out_dir)

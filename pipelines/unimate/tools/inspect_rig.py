@@ -54,9 +54,14 @@ def main() -> None:
     import_asset(args.input)
 
     arms = [o for o in bpy.data.objects if o.type == "ARMATURE"]
-    meshes = [o for o in bpy.data.objects if o.type == "MESH"]
     if not arms:
         raise SystemExit("没有 armature，这不是一个绑定角色")
+    # glTF 导入器给骨骼做的显示球（custom_shape，不在文件里）不算模型网格。
+    helper_objects = {pose_bone.custom_shape
+                      for a in arms for pose_bone in a.pose.bones
+                      if pose_bone.custom_shape}
+    meshes = [o for o in bpy.data.objects
+              if o.type == "MESH" and o not in helper_objects]
 
     arm = arms[0]
     bone_names = [b.name for b in arm.data.bones]
@@ -78,9 +83,13 @@ def main() -> None:
                     weighted.add(m.vertex_groups[g.group].name)
     unweighted = [n for n in bone_names if n not in weighted]
 
-    # 有没有顶点完全没权重
+    # 有没有顶点完全没权重。只看绑定了的网格：Blender 导入 GLB 时会自己生成
+    # 一个 42 顶点的 Icosphere 当骨骼显示形状（不在文件里），算进来会误报无权重顶点。
+    skinned_candidates = [m for m in meshes
+                          if len(m.vertex_groups) > 0
+                          or any(md.type == "ARMATURE" for md in m.modifiers)]
     orphan_verts = 0
-    for m in meshes:
+    for m in skinned_candidates:
         for v in m.data.vertices:
             if not any(g.weight > 1e-6 for g in v.groups):
                 orphan_verts += 1

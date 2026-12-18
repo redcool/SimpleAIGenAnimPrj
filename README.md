@@ -28,7 +28,7 @@
 
 **前提：模型有骨架（armature + 蒙皮网格），或者只有网格也行。**
 UniMate 本身不做自动绑骨；本工程在 `unimate-pipeline.sh` 体检前会检查骨骼，没有骨骼就自动绑定
-（人形输出 Mixamo 22 标准骨名，四足 18 根；`--kind auto`，`--no-auto-rig` 可关）。
+（人形输出 Mixamo 22 标准骨名，四足 18 根；`--rig-kind auto`，`--no-auto-rig` 可关；已有骨架但没蒙皮也会重新绑，多个 armature 会报错要求先合并）。
 自动绑定不支持的形体（鸟/蛇/多足等）仍用外部工具，见 [AGENTS.md](AGENTS.md) 第 5 节。
 
 ```bash

@@ -14,6 +14,8 @@
   loopable    是否可循环
   in_place    是否原地动作
   qa          质量检查结果（verify_anim / 循环报告）
+  hands       可选：手部标记（--hands-model 或从 --capture-run 的 skeleton_motion.npz 自动识别）
+  face        可选：面部标记（--face-run 的 meta.json：模型/帧数/检出比/blendshape 数）
   files       目录里的 fbx/glb
 
 用法
@@ -39,6 +41,20 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pipeline_config as cfg
 from action_schema import KIND, SOURCES, validate
+
+
+def _scalar_text(value, np) -> str:
+    """把 npz 里的 0 维字符串/字节值安全转成 str（np.str_ / bytes 都处理）。"""
+    array = np.asarray(value)
+    if array.shape == ():
+        value = array.item()
+    elif array.size:
+        value = array.reshape(-1)[0]
+    else:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace").strip()
+    return str(value).strip()
 
 
 def main():
@@ -125,40 +141,67 @@ def main():
     # 手部/面部标记（可选）：有就写进 action.json，没有就保持旧形状。
     markers = {}
     if args.hands_model or args.capture_run:
-        hands = {"model": args.hands_model or "hamer"}
         skeleton = os.path.join(args.capture_run, "skeleton_motion.npz") if args.capture_run else None
+        hands = {"model": args.hands_model or "hamer"}
         if skeleton and os.path.isfile(skeleton):
             try:
                 import numpy as np
-
+            except ImportError as exc:
+                raise SystemExit(f"读手部标记需要 numpy：{exc}")
+            try:
                 with np.load(skeleton, allow_pickle=True) as data:
                     if "hand_valid" in data.files:
-                        valid = data["hand_valid"]
+                        valid = np.asarray(data["hand_valid"])
+                        if valid.ndim != 2 or valid.shape[1] != 2:
+                            raise SystemExit(
+                                f"{skeleton} 的 hand_valid 形状应为 (F, 2)，实际 {valid.shape}")
                         hands.update({
                             "frames": int(valid.shape[0]),
                             "left_frames": int(valid[:, 0].sum()),
                             "right_frames": int(valid[:, 1].sum()),
                         })
-                        if "hands" in data.files:
-                            hands["model"] = str(data["hands"])
-            except Exception:
-                pass
+                        # 命令行显式指定的模型优先；否则读骨架里记录的 hands 字段。
+                        if args.hands_model is None:
+                            for key in ("hands", "hands_extractor"):
+                                if key in data.files:
+                                    label = _scalar_text(data[key], np)
+                                    if label:
+                                        hands["model"] = label
+                                    break
+            except SystemExit:
+                raise
+            except Exception as exc:
+                raise SystemExit(f"读取手部数据失败（{skeleton}）：{exc}")
         if args.hands_model or "left_frames" in hands:
             markers["hands"] = hands
 
     face_dir = args.face_run
+    explicit_face = bool(args.face_run)
     if not face_dir and args.capture_run:
-        candidates = (os.path.join(args.capture_run, "face"),
-                      os.path.normpath(args.capture_run) + "_face")
+        run_path = os.path.normpath(args.capture_run)
+        candidates = [os.path.join(run_path, "face"), run_path + "_face"]
+        run_json = os.path.join(run_path, "run.json")
+        if os.path.isfile(run_json):
+            with open(run_json, encoding="utf-8") as fh:
+                run_data = json.load(fh)
+            video = run_data.get("video") or run_data.get("origin") or ""
+            if video:
+                stem = os.path.splitext(os.path.basename(str(video)))[0]
+                candidates.append(os.path.join(os.path.dirname(run_path), f"{stem}_face"))
         for candidate in candidates:
             if os.path.isdir(candidate):
                 face_dir = candidate
                 break
-    if face_dir and os.path.isfile(os.path.join(face_dir, "meta.json")):
+    if face_dir:
+        if not os.path.isfile(os.path.join(face_dir, "meta.json")):
+            if explicit_face:
+                raise SystemExit(f"--face-run 目录里没有 meta.json：{face_dir}")
+            face_dir = None
+    if face_dir:
         with open(os.path.join(face_dir, "meta.json"), encoding="utf-8") as fh:
             face_meta = json.load(fh)
         markers["face"] = {
-            "model": "mediapipe-face-landmarker",
+            "model": face_meta.get("model_name") or "mediapipe-face-landmarker",
             "frames": face_meta.get("frames"),
             "detected_frames": face_meta.get("faces_detected_frames"),
             "detected_ratio": face_meta.get("faces_detected_ratio"),

@@ -49,12 +49,16 @@ while [ $# -gt 0 ]; do
     --no-auto-rig)   AUTO_RIG=0; shift ;;
     --force)         FORCE=1; shift ;;
     --dry-run)       DRY=1; shift ;;
-    -h|--help)       sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)       awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
     *) echo "未知参数：$1" >&2; exit 2 ;;
   esac
 done
 
 [ -n "$INPUT" ] || { echo "缺少 --input" >&2; exit 2; }
+case "$RIG_KIND" in
+  auto|humanoid|quadruped) ;;
+  *) echo "--rig-kind 只能是 auto|humanoid|quadruped，收到：$RIG_KIND" >&2; exit 2 ;;
+esac
 INPUT="$(abs_path "$INPUT")"
 [ -f "$INPUT" ] || { echo "找不到文件：$INPUT" >&2; exit 2; }
 
@@ -76,22 +80,42 @@ fi
 TMP="$PIPELINE_HOME/tmp/$NAME"
 mkdir -p "$TMP"
 
-run() { if [ "$DRY" = 1 ]; then echo "  [dry-run] $*"; return 0; fi; echo "  \$ $*"; "$@"; }
-
 ORIGINAL_INPUT="$INPUT"
+
+echo "============================================================"
+echo "资产    : $ORIGINAL_INPUT"
+echo "名称    : $NAME"
+echo "权重    : $EXP_DIR"
+echo "关节上限: $MAX_JOINTS    目标关节: $TARGET（$TARGET_WHY）"
+echo "prompt  : ${PROMPTS[*]}"
+echo "重采    : $REPS"
+echo "============================================================"
+
+if [ "$DRY" = 1 ]; then
+  echo
+  echo "== 计划（--dry-run：不执行任何命令、不调用 Blender）"
+  if [ "$AUTO_RIG" = 1 ]; then
+    echo "  0) 探测骨架；没有可用骨架时自动绑定（kind=$RIG_KIND）→ $RIGS_HOME/${NAME}_auto/"
+  else
+    echo "  0) 自动绑定：关闭（--no-auto-rig）"
+  fi
+  echo "  1) $PY $TOOLS/inspect_rig.py --input <当前资产> --json $TMP/inspect.json --no-bones"
+  echo "  2) 骨数 > $TARGET 时：$PY $TOOLS/simplify_rig.py --input <当前资产> --max-joints $TARGET --report $TMP/simplify.report.json [--mode mixamo|keep|drop]"
+  echo "  3) (cd $UNIMATE_HOME && $PY -m data_process.rig_preprocess run --input <当前资产> --output_dir $RIGS_HOME/$NAME --name $NAME --no_review)"
+  echo "  4) bash $UM_SCRIPTS/unimate-sample.sh --asset $RIGS_HOME/$NAME --prompt ${PROMPTS[*]} --num_repetitions $REPS --output_dir $OUT_SAMPLES"
+  echo "  5) bash $UM_SCRIPTS/unimate-animate.sh $OUT_SAMPLES"
+  exit 0
+fi
+
 # ---------------- 0. 没有骨骼就自动绑定 ----------------
 if [ "$AUTO_RIG" = 1 ]; then
-  PROBE_OUT=$("$PY" "$TOOLS/auto_rig.py" --input "$INPUT" --check-only 2>/dev/null | tail -1)
+  PROBE_ERR="$TMP/auto_rig_probe.log"
+  PROBE_OUT=$("$PY" "$TOOLS/auto_rig.py" --input "$INPUT" --check-only 2>"$PROBE_ERR" | tail -1)
   case "$PROBE_OUT" in
-    mesh_only)
+    mesh_only|unskinned_skeleton*)
       AUTO_OUT="$RIGS_HOME/${NAME}_auto"
       echo
-      echo "== [0/5] 自动绑定（输入没有骨骼，kind=$RIG_KIND）"
-      if [ "$DRY" = 1 ]; then
-        echo "  [dry-run] $PY $TOOLS/auto_rig.py --input $INPUT --kind $RIG_KIND --out $AUTO_OUT --name $NAME"
-        echo "  （dry-run 到自动绑定为止；真正跑时会用绑定结果继续体检）"
-        exit 0
-      fi
+      echo "== [0/5] 自动绑定（${PROBE_OUT}，kind=$RIG_KIND）"
       RIG_LOG="$TMP/auto_rig.log"
       if ! "$PY" "$TOOLS/auto_rig.py" --input "$INPUT" --kind "$RIG_KIND" --out "$AUTO_OUT" --name "$NAME" > "$RIG_LOG" 2>&1; then
         tail -20 "$RIG_LOG" >&2
@@ -109,10 +133,16 @@ if [ "$AUTO_RIG" = 1 ]; then
       ;;
     skeleton*)
       echo
-      echo "== [0/5] 自动绑定：跳过（已有骨骼：${PROBE_OUT#skeleton }）"
+      echo "== [0/5] 自动绑定：跳过（已有可用骨架：${PROBE_OUT#skeleton }）"
+      ;;
+    multi_skeleton*)
+      echo "输入有多个 armature（${PROBE_OUT#multi_skeleton } 根骨），UniMate 要求单骨架；请先合并或删除多余骨架再跑。" >&2
+      exit 2
       ;;
     *)
-      echo "自动绑定探测输出看不懂：$PROBE_OUT；单独跑 $PY $TOOLS/auto_rig.py --input $INPUT --check-only 排查" >&2
+      echo "自动绑定探测失败或输出看不懂：$PROBE_OUT" >&2
+      sed -n '1,8p' "$PROBE_ERR" >&2
+      echo "请单独跑 $PY $TOOLS/auto_rig.py --input $INPUT --check-only 排查" >&2
       exit 6
       ;;
   esac
@@ -121,22 +151,18 @@ else
   echo "== [0/5] 自动绑定：跳过（--no-auto-rig）"
 fi
 
-echo "============================================================"
-echo "资产    : $ORIGINAL_INPUT"
-[ "$INPUT" != "$ORIGINAL_INPUT" ] && echo "绑定产物: $INPUT"
-echo "名称    : $NAME"
-echo "权重    : $EXP_DIR"
-echo "关节上限: $MAX_JOINTS    目标关节: $TARGET（$TARGET_WHY）"
-echo "prompt  : ${PROMPTS[*]}"
-echo "重采    : $REPS"
-echo "============================================================"
-
 # ---------------- 1. 体检 ----------------
 echo
 echo "== [1/5] 体检"
 INSPECT_JSON=$TMP/inspect.json
-"$PY" "$TOOLS/inspect_rig.py" --input "$INPUT" --json "$INSPECT_JSON" --no-bones 2>&1 \
-  | grep -vE "User property type|^FBX version" || true
+INSPECT_LOG=$TMP/inspect.log
+rm -f "$INSPECT_JSON"
+if ! "$PY" "$TOOLS/inspect_rig.py" --input "$INPUT" --json "$INSPECT_JSON" --no-bones > "$INSPECT_LOG" 2>&1; then
+  grep -vE "User property type|^FBX version" "$INSPECT_LOG" | tail -20 >&2
+  echo "体检失败，停止。日志：$INSPECT_LOG" >&2
+  exit 4
+fi
+grep -vE "User property type|^FBX version" "$INSPECT_LOG"
 # 体检失败就停：过去这里回落成 -1 继续跑，最后报一个和根因无关的错（纪律：禁止静默失败）
 if ! BONES=$("$PY" -c "import json;print(json.load(open('$INSPECT_JSON'))['bone_count'])" 2>&1); then
   echo "体检失败：读不到关节数（$INSPECT_JSON）。先看上面的报错，或单独跑：" >&2
@@ -147,7 +173,7 @@ echo "  关节数: $BONES（目标 $TARGET）"
 
 # 人体专用权重只吃 Mixamo 22 关节。不是 Mixamo 绑定就早点说清楚，
 # 否则会一路走到"精简"步骤才报"这不是标准 Mixamo 绑定"，用户还得自己猜怎么办。
-if printf '%s' "$EXP_DIR" | grep -qi mixamo && [ "$BONES" -gt 22 ]; then
+if printf '%s' "$EXP_DIR" | grep -qi mixamo; then
   if ! "$PY" -c "
 import json, sys
 bones = {b['name'].split(':')[-1] for b in json.load(open('$INSPECT_JSON'))['bones']}
@@ -161,7 +187,7 @@ print('缺:', ', '.join(missing) if missing else '(无)')
 sys.exit(0 if not missing else 1)
 " >/dev/null 2>&1; then
     echo >&2
-    echo "这个资产不是 Mixamo 22 关节绑定（缺核心骨），人体专用权重用不了。" >&2
+    echo "这个资产不是 Mixamo 22 关节绑定（骨数 $BONES，缺核心骨），人体专用权重用不了。" >&2
     echo "它大概率是四足/动物/机器人，请改用通用权重：" >&2
     echo "  bash pipelines/unimate/scripts/unimate-pipeline.sh --input <同一个资产> --exp-dir models/unimate_uniml3d_f60_v3 ..." >&2
     exit 3
@@ -185,18 +211,20 @@ else
   else
     SIM_ARGS+=(--mode mixamo)
   fi
-  if [ "$DRY" = 1 ]; then
-    echo "  [dry-run] $PY ${SIM_ARGS[*]}"
-    CURRENT_ASSET="<精简后的资产>"
-  else
-    "$PY" "${SIM_ARGS[@]}" 2>&1 | grep -vE "User property type|WARNING: Animation target|^FBX version" || true
-    if ! CURRENT_ASSET=$("$PY" -c "import json;print(json.load(open('$TMP/simplify.report.json'))['outputs'][0])" 2>&1); then
-      echo "精简后读不到输出文件（$TMP/simplify.report.json），停止。" >&2
-      exit 5
-    fi
-    [ -n "$CURRENT_ASSET" ] || { echo "精简没有产出文件，停止" >&2; exit 1; }
-    echo "  精简后: $CURRENT_ASSET"
+  rm -f "$TMP/simplify.report.json"
+  SIM_LOG=$TMP/simplify.log
+  if ! "$PY" "${SIM_ARGS[@]}" > "$SIM_LOG" 2>&1; then
+    grep -vE "User property type|WARNING: Animation target|^FBX version" "$SIM_LOG" | tail -20 >&2
+    echo "精简失败，停止。日志：$SIM_LOG" >&2
+    exit 5
   fi
+  grep -vE "User property type|WARNING: Animation target|^FBX version" "$SIM_LOG"
+  if ! CURRENT_ASSET=$("$PY" -c "import json;print(json.load(open('$TMP/simplify.report.json'))['outputs'][0])" 2>&1); then
+    echo "精简后读不到输出文件（$TMP/simplify.report.json），停止。" >&2
+    exit 5
+  fi
+  [ -n "$CURRENT_ASSET" ] || { echo "精简没有产出文件，停止" >&2; exit 5; }
+  echo "  精简后: $CURRENT_ASSET"
   [ "$STOP_AFTER" = "simplify" ] && { echo; echo "已停止在精简步骤"; exit 0; }
 fi
 
@@ -207,16 +235,21 @@ RIG_DIR="$RIGS_HOME/$NAME"
 if [ -f "$RIG_DIR/cond.npy" ] && [ "$FORCE" = 0 ]; then
   echo "  跳过：$RIG_DIR/cond.npy 已存在（要重做加 --force）"
 else
-  if [ "$DRY" = 1 ]; then
-    echo "  [dry-run] (cd $UNIMATE_HOME && $PY -m data_process.rig_preprocess run --input $CURRENT_ASSET --output_dir $RIG_DIR --name $NAME --no_review)"
-  else
-    mkdir -p "$(dirname "$RIG_DIR")"
-    ( cd "$UNIMATE_HOME" && "$PY" -m data_process.rig_preprocess run \
-        --input "$CURRENT_ASSET" --output_dir "$RIG_DIR" --name "$NAME" --no_review ) 2>&1 \
-      | grep -vE "User property type|WARNING: Animation target|^FBX version|Processing objects" | tail -6
+  mkdir -p "$(dirname "$RIG_DIR")"
+  RIG_PRE_LOG=$TMP/rig_preprocess.log
+  if ! ( cd "$UNIMATE_HOME" && "$PY" -m data_process.rig_preprocess run \
+      --input "$CURRENT_ASSET" --output_dir "$RIG_DIR" --name "$NAME" --no_review ) > "$RIG_PRE_LOG" 2>&1; then
+    grep -vE "User property type|WARNING: Animation target|^FBX version|Processing objects" "$RIG_PRE_LOG" | tail -20 >&2
+    echo "rig_preprocess 失败，停止。日志：$RIG_PRE_LOG" >&2
+    exit 7
+  fi
+  grep -vE "User property type|WARNING: Animation target|^FBX version|Processing objects" "$RIG_PRE_LOG" | tail -6
+  if [ ! -f "$RIG_DIR/cond.npy" ] || [ ! -f "$RIG_DIR/summary.json" ]; then
+    echo "rig_preprocess 没有产出 cond.npy / summary.json（$RIG_DIR），停止。" >&2
+    exit 7
   fi
 fi
-if [ "$DRY" = 0 ] && [ -f "$RIG_DIR/summary.json" ]; then
+if [ -f "$RIG_DIR/summary.json" ]; then
   "$PY" -c "
 import json
 d = json.load(open('$RIG_DIR/summary.json'))
@@ -230,32 +263,38 @@ fi
 # ---------------- 4. 采样 ----------------
 echo
 echo "== [4/5] 采样（${#PROMPTS[@]} 个 prompt x $REPS 次）"
-if [ "$DRY" = 1 ]; then
-  echo "  [dry-run] bash $UM_SCRIPTS/unimate-sample.sh --asset $RIG_DIR --prompt ${PROMPTS[*]} --num_repetitions $REPS --output_dir $OUT_SAMPLES"
-else
-  bash "$UM_SCRIPTS/unimate-sample.sh" --asset "$RIG_DIR" \
-    --prompt "${PROMPTS[@]}" --num_repetitions "$REPS" --output_dir "$OUT_SAMPLES" 2>&1 | tail -4
+SAMPLE_LOG=$TMP/sample.log
+if ! bash "$UM_SCRIPTS/unimate-sample.sh" --asset "$RIG_DIR" \
+    --prompt "${PROMPTS[@]}" --num_repetitions "$REPS" --output_dir "$OUT_SAMPLES" > "$SAMPLE_LOG" 2>&1; then
+  tail -20 "$SAMPLE_LOG" >&2
+  echo "采样失败，停止。日志：$SAMPLE_LOG" >&2
+  exit 8
+fi
+tail -4 "$SAMPLE_LOG"
+if [ ! -d "$OUT_SAMPLES/motions" ] || [ -z "$(ls -A "$OUT_SAMPLES/motions" 2>/dev/null)" ]; then
+  echo "采样没有产出 motions/*.npy（$OUT_SAMPLES），停止。" >&2
+  exit 8
 fi
 [ "$STOP_AFTER" = "sample" ] && { echo; echo "已停止在采样步骤"; exit 0; }
 
 # ---------------- 5. 导出 ----------------
 echo
 echo "== [5/5] 导出 GLB / FBX"
-if [ "$DRY" = 1 ]; then
-  echo "  [dry-run] bash $UM_SCRIPTS/unimate-animate.sh $OUT_SAMPLES"
-else
-  bash "$UM_SCRIPTS/unimate-animate.sh" "$OUT_SAMPLES" 2>&1 | tail -2
+ANIMATE_LOG=$TMP/animate.log
+if ! bash "$UM_SCRIPTS/unimate-animate.sh" "$OUT_SAMPLES" > "$ANIMATE_LOG" 2>&1; then
+  tail -20 "$ANIMATE_LOG" >&2
+  echo "导出失败，停止。日志：$ANIMATE_LOG" >&2
+  exit 9
 fi
+tail -2 "$ANIMATE_LOG"
 
 echo
 echo "============================================================"
-if [ "$DRY" = 0 ]; then
-  echo "产物："
-  echo "  canonical 资产: $RIG_DIR/$NAME.glb"
-  echo "  动作特征      : $OUT_SAMPLES/motions/*.npy"
-  echo "  带动画 FBX    : $OUT_SAMPLES/animated/*.fbx   <- Unity 用这个"
-  echo "  骨骼预览      : $OUT_SAMPLES/animations/*_fk.mp4"
-  echo ""
-  echo "循环化：bash $UM_SCRIPTS/unimate-loop.sh --samples $OUT_SAMPLES --name $NAME --rig $RIG_DIR/$NAME.glb"
-fi
+echo "产物："
+echo "  canonical 资产: $RIG_DIR/$NAME.glb"
+echo "  动作特征      : $OUT_SAMPLES/motions/*.npy"
+echo "  带动画 FBX    : $OUT_SAMPLES/animated/*.fbx   <- Unity 用这个"
+echo "  骨骼预览      : $OUT_SAMPLES/animations/*_fk.mp4"
+echo ""
+echo "循环化：bash $UM_SCRIPTS/unimate-loop.sh --samples $OUT_SAMPLES --name $NAME --rig $RIG_DIR/$NAME.glb"
 echo "完成"

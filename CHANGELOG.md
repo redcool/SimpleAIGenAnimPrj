@@ -3,6 +3,45 @@
 版本号规则（见 Agent工作纪律.md 第 6 条）：
 x 世代版本（人手）、y 大版本（人手）、z 大功能（agent 可动）、w 小改动（agent 可动）。
 
+## 1.0.7.25
+
+代码审核（使用者体验 / 架构 / 健壮性 / 可维护性）与修复：自动绑定、UniMate 管线、手部面部、契约、测试与文档。
+
+**自动绑定 / 管线**
+- 四足兜底权重侧别改为从左右成对骨头量侧轴（不再假设世界 X；此前前向沿 X 的四足会把前后半身分错侧）；
+  四足 `detect_legs`/`quadrant_legs` 左右也按前方向量定；四足比例模板兜底按 `box["axis"]` 正确解包前后/横向。
+- `unimate-pipeline.sh`：体检/精简/rig_preprocess/采样/导出全部检查退出码并落日志，失败报错退出（4/5/7/8/9），
+  核对必要产物、精简前删旧报告；`--dry-run` 只打印五步计划（不调用 Blender、不写文件）；
+  `--rig-kind` 取值校验；探测 stderr 写 `tmp/<名字>/auto_rig_probe.log` 并显示；只支持单骨架且已蒙皮才跳过，
+  未蒙皮骨架会重新绑、多 armature 报错要求先合并。
+- Mixamo 22 骨校验原来只在 `BONES > 22` 时执行（18 骨四足会漏过），现在只要用 mixamo 权重就校验核心骨名。
+- `tools/blender/auto_rig.py`：闸门不过返回非零；闸门补上权重和偏差 ≤1e-3 与 `dead_bones` 为空；
+  报告记录 `dropped_meshes`；`probe`/import 过滤 glTF 导入器的 Icosphere 骨骼显示球（custom_shape）；
+  `import_mesh` 返回被丢道具名（修复删对象后再取 name 的 ReferenceError）；四足模板注释 20→18 关节。
+- 包装器 `pipelines/unimate/tools/auto_rig.py`：Blender 加 `--python-exit-code 1`、UTF-8 解码（errors=replace）、
+  运行前删除旧报告、失败也打印闸门与报告、去掉重复日志前缀、只在通过后输出 `AUTO_RIG_OUTPUT`；
+  `--check-only` 输出 `skeleton N / mesh_only / unskinned_skeleton N / multi_skeleton N`；Windows 同目录也找 `blender`（无扩展名）。
+- `inspect_rig.py`：过滤 custom_shape 辅助对象；无权重顶点只统计已蒙皮网格（不再误报 Icosphere 42 个）。
+- `auto_rig_gait_check.py`：支持 Mixamo 骨名（原来大写导致匹配不到，X_Bot 步态变成全 1.000）与四足对角同相，
+  兼容无 `--` 的 shim 调用；重新生成 `outputs/rig/auto_rig_test/` 的 rig/gait/MP4。
+
+**手部 / 面部 / 契约**
+- `face_capture.py`：整段无脸时 CSV 表头补齐 52 个 MediaPipe 类别名（原表头仅 frame、行 52 列），`face_arkit.*`
+  无脸/有脸都固定 51 列并按名字对齐（不再误用 52 个 ARKit 名含 tongueOut）；fps 非正/NaN 兜底 30；
+  校验 blendshape 列数；视频打不开时不先下载模型；`--num-faces` 帮助写明只取第一张脸。
+- `hand_capture.py`：左右标签冲突/未知时按分数落空槽（不再丢手）；整段无手时 `--hamer/--skeleton` 跳过并警告，
+  不覆盖骨架；第二遍读视频提前结束报错不写手指；`--num-hands >= 1`；fps 兜底；不再 import fork 私有 `_blank_pose`。
+- 新增 `Motion2MixamoRig/tools/mediapipe_model.py`：两个工具共用模型下载（`.part` 原子替换、大小校验、先校视频）。
+- `action_schema.py`：`hands/face` 必须带非空 `model`；`action_meta.py`：显式 `--hands-model` 优先、
+  `hands`/`hand_valid` 形状与读取错误不再吞、显式 `--face-run` 缺 meta 报错、自动查找增加按 `run.json` 源视频名找
+  `<stem>_face`、读取 `meta.json` 的 `model_name`、`_scalar_text` 处理 np 字节串。
+- `tests/slow.py`：面部指标只在检出帧上算（有效帧不足 3 帧 skip）、范围容差 `[0,1+1e-4]`、同时校验 `face_arkit.npy`。
+
+**测试与文档**
+- `tests/smoke.py`：更新 ARKit 按名对齐断言 + 新增「契约要求 hands/face 带 model」→ **111 项全绿**（UniMate 环境 68 项通过）。
+- 文档同步：AGENTS §5/§5.4/§10/§11.7/§11.10、README、操作手册（场景 A 第 0 步 + 断言数）、动补手册 §6.6、
+  动作产线规范、第一版封版说明、手部与面部开发计划（52/51 列、Live Link 未实现、§7.6 审核修复）、路线评估 §9.11/§9.12。
+
 ## 1.0.7.24
 
 自动绑定做成通用工具，并接入 UniMate 管线：输入没有骨骼时先自动绑定再生成动作。
@@ -726,48 +765,3 @@ HaMeR 权重 6 GB 正在下载(官方源约 0.4 MB/s,脚本可续传)。
 - 新增 `tools/cycle_candidates.py`：列出一条动作的候选循环区间（起点/结束帧号、
   脚差、相当于几倍步长），写进每个包的 `full/cycle_candidates.txt`，
   人工可直接按帧号切。
-- 用户反馈 Tiger/Horse 的 idle 正常、walk/run 不正常，已按此重构交付，不再假装循环可用。
-
-Tiger / Horse 的循环问题：按用户要求只走生成路线（多采 + 加长），不碰手 K。
-
-- 多采 8 条：Tiger 只出 8 帧假周期（短窗口里脚本来就不动），Horse 17 帧但接缝 1.7。
-- **加长时长**（`motion_expand` 串 3 段 = 160 帧）：Tiger 出 21 / 41 帧周期，
-  接缝 0.72；Horse 出 17 / 37 帧周期，接缝 0.46 —— 两个交付包已换成加长路线的版本。
-  结论：60 帧常常放不下一个完整周期，串到 160 帧周期与接缝才落得下来。
-- `make_loop.py` 增加**行程约束**（`--min-foot-travel 0.55`）：一个周期内脚必须走过
-  脚的行程 55% 以上，否则短窗口的"两帧相同"是白送的，会挑出 8 帧假周期。
-- 记录一个度量冲突：加长路线选的周期偏短（21 / 17 帧），脚接缝很好但旋转接缝指标不同意，
-  已在 docs/动物动作交付.md 写明，交给目视确认。
-
-## 1.0.4.3
-
-修循环检测：四足动画的周期必须按**脚**找，不能按全身姿态。
-
-- 新增按四肢末端轨迹的周期搜索（`--basis feet`，能认出四肢时默认启用）：
-  在整段里找两帧"几只脚几乎相同"，前一帧当起点、后一帧当终点；
-  判定用**脚的行程比例**（`--foot-tolerance 0.12`）而非绝对距离，大小体型通用；
-  达标候选里再挑"末帧到首帧最接近正常步长"的一条。
-- 静止保护：脚几乎不动（待机）时不切周期，避免切成几帧的假循环。
-- 报告新增 `basis` / `foot_seam_ratio` / `foot_period_error` / `feet`；
-  脚接缝 >1.4 时判定直接写"接缝处脚差了几倍步长"，不再被旋转接缝掩盖。
-- 抽出 `tools/rig_joints.py`（四肢识别），gait_report 与 make_loop 共用，
-  并让两个工具都能直接运行（不必设 PYTHONPATH —— 之前 loop 脚本没设，
-  导入失败后静默退回按旋转，正是这次问题的根因之一）。
-- 实测 77 条动作：真实周期 1 → **21 条**，接缝 ≤1.1 的 1 → **12 条**；
-  Dog 跑步从"整段收拢"变成接缝 0.52 的真循环，交付包已按新接缝重挑。
-
-## 1.0.4.2
-
-7 个 Unity Store 动物模型全部跑了一遍产线（idle/walk/run 各 3 次采样），按指标挑片并打包交付。
-
-- 交付：`outputs/actions/<模型>_pack/`（角色 FBX + idle/walk/run + action.json），
-  共 7 个包；索引现有 19 条动作（10 library + 9 model）。
-- 结果：**Dog / Tiger 出成型袭步**（左右 +0.77 / +0.83）；Deer / Horse / Kitty / Pinguin
-  腿在动但步态不标准（run 腿部幅度 0.04~0.25），需看视频定；
-  **Chicken 生成失败**（腿部幅度仅 0.002~0.006，翅膀在动腿不动），
-  已回退到它自带的 idle/walk/run（`builtin/`）。
-- 修 `tools/gait_report.py` 的脚关节选择：原来把翅膀/鳍当"前脚"（鸡被判成前脚是 Wing），
-  改为**腿脚类名字优先**，一条腿都找不到时才退到翅膀/手。
-- 新增 `docs/动物动作交付.md`：结果总表、包结构、Unity 导入、挑选规则、已知问题。
-
-## 1.0.4.1

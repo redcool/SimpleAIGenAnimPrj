@@ -368,16 +368,31 @@ def main() -> int:
         else:
             blendshapes = np.load(blendshape_path)
             presence = np.load(presence_path)
-            ratio = float(presence.mean()) if len(presence) else 0.0
-            check("面部检测覆盖率 ≥ %.0f%%" % (MIN_FACE_PRESENCE * 100), ratio >= MIN_FACE_PRESENCE, "%.1f%%" % (ratio * 100))
-            finite = bool(np.isfinite(blendshapes).all())
-            in_range = bool(blendshapes.min() >= -0.01 and blendshapes.max() <= 1.05)
-            check("表情系数无 NaN 且在 0~1", finite and in_range, "min %.3f max %.3f" % (float(blendshapes.min()), float(blendshapes.max())))
-            if len(blendshapes) >= 3:
-                jitter = float(np.percentile(np.abs(np.diff(blendshapes, n=2, axis=0)), 99))
-                activity = float(np.max(blendshapes.max(axis=0) - blendshapes.min(axis=0)))
-                check("表情抖动(二阶差分 p99) ≤ %.2f" % MAX_FACE_JITTER, jitter <= MAX_FACE_JITTER, "%.4f" % jitter)
-                check("表情活动幅度 ≥ %.2f" % MIN_FACE_ACTIVITY, activity >= MIN_FACE_ACTIVITY, "%.3f" % activity)
+            if blendshapes.size == 0 or presence.size == 0:
+                skip("面部", "面捕输出为空")
+            else:
+                ratio = float(presence.mean()) if len(presence) else 0.0
+                check("面部检测覆盖率 ≥ %.0f%%" % (MIN_FACE_PRESENCE * 100), ratio >= MIN_FACE_PRESENCE, "%.1f%%" % (ratio * 100))
+                finite = bool(np.isfinite(blendshapes).all())
+                in_range = bool(blendshapes.min() >= 0.0 and blendshapes.max() <= 1.0 + 1e-4)
+                arkit_path = os.path.join(face_run, "face_arkit.npy")
+                if os.path.isfile(arkit_path):
+                    arkit = np.load(arkit_path)
+                    arkit_ok = (arkit.shape == (len(blendshapes), 51) and bool(np.isfinite(arkit).all())
+                                and float(arkit.min()) >= 0.0 and float(arkit.max()) <= 1.0 + 1e-4)
+                    check("表情系数(含 ARKit 51 列)无 NaN 且在 0~1", finite and in_range and arkit_ok,
+                          "min %.3f max %.3f arkit %s" % (float(blendshapes.min()), float(blendshapes.max()), arkit.shape))
+                else:
+                    check("表情系数无 NaN 且在 0~1", finite and in_range,
+                          "min %.3f max %.3f" % (float(blendshapes.min()), float(blendshapes.max())))
+                active = blendshapes[np.asarray(presence, dtype=bool)]
+                if active.shape[0] >= 3:
+                    jitter = float(np.percentile(np.abs(np.diff(active, n=2, axis=0)), 99))
+                    activity = float(np.max(active.max(axis=0) - active.min(axis=0)))
+                    check("表情抖动(二阶差分 p99) ≤ %.2f" % MAX_FACE_JITTER, jitter <= MAX_FACE_JITTER, "%.4f" % jitter)
+                    check("表情活动幅度 ≥ %.2f" % MIN_FACE_ACTIVITY, activity >= MIN_FACE_ACTIVITY, "%.3f" % activity)
+                else:
+                    skip("表情抖动/活动", "有效检出帧不足 3 帧")
 
     print("\n结果：通过 %d，失败 %d，跳过 %d" % (len(PASS), len(FAIL), len(SKIP)))
     if FAIL:

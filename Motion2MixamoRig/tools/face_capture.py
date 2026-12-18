@@ -31,6 +31,8 @@ from pathlib import Path
 
 import numpy as np
 
+from mediapipe_model import ensure_model
+
 LOGGER = logging.getLogger("face_capture")
 
 MODEL_URL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
@@ -52,15 +54,30 @@ ARKIT_NAMES = (
     "noseSneerLeft", "noseSneerRight", "tongueOut",
 )
 
+# MediaPipe Face Landmarker 的输出类别：_neutral + ARKit 51 个（没有 tongueOut），顺序与 ARKit 标准一致。
+MEDIAPIPE_ARKIT_NAMES = tuple(name for name in ARKIT_NAMES if name != "tongueOut")
+MEDIAPIPE_BLENDSHAPE_NAMES = ("_neutral",) + MEDIAPIPE_ARKIT_NAMES
+
 
 def arkit_columns(names: list[str], blendshapes: np.ndarray) -> tuple:
-    """去掉 MediaPipe 自带的 _neutral 列，得到与 ARKit 52 名对齐的数组。"""
+    """去掉 MediaPipe 自带的 _neutral 列，得到与 ARKit 51 个标准名对齐的数组。
+
+    没有检出过脸时（names 为空）按已知的 MediaPipe 列顺序兜底，避免列数/列名随是否检出变化。
+    """
     if not names:
-        if blendshapes.shape[1] == len(ARKIT_NAMES):
-            return list(ARKIT_NAMES), blendshapes
+        if blendshapes.shape[1] == len(MEDIAPIPE_BLENDSHAPE_NAMES):
+            return list(MEDIAPIPE_ARKIT_NAMES), blendshapes[:, 1:]
+        if blendshapes.shape[1] == len(MEDIAPIPE_ARKIT_NAMES):
+            return list(MEDIAPIPE_ARKIT_NAMES), blendshapes
         return [], blendshapes
-    keep = [index for index, name in enumerate(names) if not name.startswith("_")]
-    return [names[index] for index in keep], blendshapes[:, keep]
+    # 按名字取到固定的 ARKit 51 列（顺序固定、缺列补 0），不依赖模型输出顺序。
+    index = {name: position for position, name in enumerate(names) if not name.startswith("_")}
+    out = np.zeros((blendshapes.shape[0], len(MEDIAPIPE_ARKIT_NAMES)), dtype=blendshapes.dtype)
+    for column, name in enumerate(MEDIAPIPE_ARKIT_NAMES):
+        source = index.get(name)
+        if source is not None:
+            out[:, column] = blendshapes[:, source]
+    return list(MEDIAPIPE_ARKIT_NAMES), out
 
 
 def project_root() -> Path:
@@ -72,33 +89,12 @@ def default_model_path() -> Path:
     return project_root() / "assets" / "weights" / "mediapipe" / MODEL_NAME
 
 
-def ensure_model(path: Path) -> Path:
-    """模型文件不在就下载（官方地址，带证书校验）。"""
-    if path.is_file() and path.stat().st_size > 100_000:
-        return path
-    import ssl
-    import urllib.request
-
-    path.parent.mkdir(parents=True, exist_ok=True)
-    LOGGER.info("下载 %s → %s", MODEL_URL, path)
-    context = ssl.create_default_context()
-    try:
-        import certifi
-        context = ssl.create_default_context(cafile=certifi.where())
-    except ImportError:
-        pass
-    with urllib.request.urlopen(MODEL_URL, context=context, timeout=120) as response:
-        data = response.read()
-    path.write_bytes(data)
-    return path
-
-
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="面部动捕（MediaPipe Face Landmarker）")
     parser.add_argument("--video", required=True, help="输入视频")
     parser.add_argument("--output-dir", default=None, help="输出目录（默认 outputs/video_cap/<视频名>_face）")
     parser.add_argument("--model", default=None, help="face_landmarker.task 路径（默认 assets/weights/mediapipe/）")
-    parser.add_argument("--num-faces", type=int, default=1)
+    parser.add_argument("--num-faces", type=int, default=1, help="最多检测几张脸（输出只取第一张）")
     parser.add_argument("--max-frames", type=int, default=0)
     return parser.parse_args()
 
@@ -117,15 +113,15 @@ def main() -> int:
     else:
         out_dir = project_root() / "outputs" / "video_cap" / f"{video.stem}_face"
     out_dir.mkdir(parents=True, exist_ok=True)
-    model = ensure_model(Path(args.model) if args.model else default_model_path())
 
     capture = cv2.VideoCapture(str(video))
     if not capture.isOpened():
         raise SystemExit(f"打不开视频 {video}")
-    fps = capture.get(cv2.CAP_PROP_FPS) or 30.0
-    total = int(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-    if args.max_frames > 0:
-        total = min(total, args.max_frames) if total > 0 else args.max_frames
+    model_path = Path(args.model) if args.model else default_model_path()
+    model = ensure_model(MODEL_URL, model_path)
+    fps = float(capture.get(cv2.CAP_PROP_FPS) or 30.0)
+    if not (fps > 0 and fps < 1000):
+        fps = 30.0
 
     options = vision.FaceLandmarkerOptions(
         base_options=mp_tasks.BaseOptions(model_asset_path=str(model)),
@@ -148,7 +144,7 @@ def main() -> int:
                 break
             if args.max_frames > 0 and frame_index >= args.max_frames:
                 break
-            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            rgb = np.ascontiguousarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
             mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
             timestamp_ms = int(round(frame_index * 1000.0 / fps))
             result = landmarker.detect_for_video(mp_image, timestamp_ms)
@@ -158,6 +154,10 @@ def main() -> int:
                 face_points = result.face_landmarks[0]
                 landmarks.append([[p.x, p.y, p.z] for p in face_points])
                 categories = result.face_blendshapes[0] if result.face_blendshapes else []
+                if len(categories) != len(MEDIAPIPE_BLENDSHAPE_NAMES):
+                    raise SystemExit(
+                        f"MediaPipe 返回 {len(categories)} 个 blendshape，期望 "
+                        f"{len(MEDIAPIPE_BLENDSHAPE_NAMES)} 个（mediapipe 版本不匹配？）")
                 if not blendshape_names:
                     blendshape_names = [item.category_name for item in categories]
                 blendshapes.append([float(item.score) for item in categories])
@@ -165,13 +165,16 @@ def main() -> int:
                 transforms.append(np.asarray(matrix, dtype=np.float32))
             else:
                 landmarks.append(np.zeros((478, 3), dtype=np.float32))
-                blendshapes.append(np.zeros((52,), dtype=np.float32))
+                blendshapes.append(np.zeros((len(MEDIAPIPE_BLENDSHAPE_NAMES),), dtype=np.float32))
                 transforms.append(np.zeros((4, 4), dtype=np.float32))
             frame_index += 1
     capture.release()
     elapsed = time.time() - started
     if frame_index == 0:
         raise SystemExit("视频没有可读帧")
+    if not blendshape_names:
+        # 整段没检出脸：用模型已知的 52 个类别名占位，保证 CSV 列数与正常片段一致。
+        blendshape_names = list(MEDIAPIPE_BLENDSHAPE_NAMES)
 
     landmarks_array = np.asarray(landmarks, dtype=np.float32)
     blendshapes_array = np.asarray(blendshapes, dtype=np.float32)
@@ -205,6 +208,7 @@ def main() -> int:
     meta = {
         "video": str(video),
         "model": str(model),
+        "model_name": "mediapipe-face-landmarker",
         "frames": int(frame_index),
         "fps": float(fps),
         "faces_detected_frames": detected,

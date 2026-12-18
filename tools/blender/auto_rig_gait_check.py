@@ -23,7 +23,8 @@ LOGGER = logging.getLogger("gait_check")
 
 
 def parse_args() -> argparse.Namespace:
-    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    # Blender 原生调用有 `--`；WSL 里的 blender shim 会把 `--` 去掉，两种都要能解析。
+    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
     parser = argparse.ArgumentParser(description="自动绑定步态检查")
     parser.add_argument("--input", required=True)
     parser.add_argument("--out", required=True)
@@ -44,11 +45,17 @@ def import_rigged(path: Path):
 
 
 def classify(bone_name: str) -> tuple:
-    """返回 (部位, 侧, 端)：部位 limb/body；端 front/hind/None。"""
-    side = "left" if "left" in bone_name else ("right" if "right" in bone_name else "")
-    end = "front" if "front" in bone_name else ("hind" if "hind" in bone_name else "")
-    kind = "limb" if any(key in bone_name for key in ("upper", "lower", "thigh", "shin", "arm", "forearm")) else "body"
-    return kind, side, end
+    """返回 (部位, 侧, 端, 是否近端)：部位 limb/body；端 front/hind/None。
+
+    骨名兼容两套：四足 front_left_upper/front_left_lower、人形 Mixamo LeftArm/LeftForeArm/LeftUpLeg/LeftLeg。
+    """
+    lower = bone_name.lower()
+    side = "left" if "left" in lower else ("right" if "right" in lower else "")
+    end = "front" if "front" in lower else ("hind" if "hind" in lower else "")
+    upper = (any(key in lower for key in ("upper", "thigh", "upleg"))
+             or (lower.endswith("arm") and not lower.endswith("forearm")))
+    limb = upper or any(key in lower for key in ("lower", "shin", "arm", "forearm")) or lower.endswith("leg")
+    return ("limb" if limb else "body"), side, end, upper
 
 
 def make_gait(arm, frames: int, fps: int) -> None:
@@ -61,16 +68,19 @@ def make_gait(arm, frames: int, fps: int) -> None:
     action = bpy.data.actions.new("gait_test")
     arm.animation_data.action = action
     for pose_bone in arm.pose.bones:
-        kind, side, end = classify(pose_bone.name)
+        kind, side, end, upper = classify(pose_bone.name)
         if kind != "limb":
             continue
         pose_bone.rotation_mode = "XYZ"
-        phase = 0.0 if side == "left" else np.pi
-        amp = np.radians(18.0) if "upper" in pose_bone.name or "thigh" in pose_bone.name or pose_bone.name.endswith("_arm") else np.radians(14.0)
+        if end:
+            # 四足：对角同相（左前+右后 / 右前+左后），小跑。
+            phase = 0.0 if ((side == "left") == (end == "front")) else np.pi
+        else:
+            phase = 0.0 if side == "left" else np.pi
+        amp = np.radians(18.0) if upper else np.radians(14.0)
         for frame in range(frames):
             angle = amp * np.sin(2.0 * np.pi * frame / frames + phase)
-            axis = 0 if ("upper" in pose_bone.name or "thigh" in pose_bone.name or pose_bone.name.endswith("_arm")) else 0
-            pose_bone.rotation_euler = (angle, 0.0, 0.0) if axis == 0 else (0.0, 0.0, angle)
+            pose_bone.rotation_euler = (angle, 0.0, 0.0)
             pose_bone.keyframe_insert(data_path="rotation_euler", frame=frame)
 
 

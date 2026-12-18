@@ -55,7 +55,7 @@ HUMANOID_BONES = [
     ("RightToeBase", "RightFoot", (-0.08, 0.02, -0.05), (-0.08, 0.01, -0.10)),
 ]
 
-# 四足 20 关节：沿 +X 为前，-X 为后，Z 向上；坐标为 (前后, 高度, 横向) 的比例
+# 四足 18 关节：沿 +X 为前，-X 为后，Z 向上；坐标为 (前后, 高度, 横向) 的比例
 QUADRUPED_BONES = [
     ("root", None, (0.0, 0.55, 0.0), (0.05, 0.55, 0.0)),
     ("spine", "root", (-0.05, 0.55, 0.0), (0.10, 0.55, 0.0)),
@@ -102,13 +102,21 @@ def probe_file(path: Path) -> dict:
     else:
         raise SystemExit(f"不支持的格式：{path}（要 .fbx / .glb / .gltf）")
     armatures = [o for o in bpy.data.objects if o.type == "ARMATURE"]
-    meshes = [o for o in bpy.data.objects if o.type == "MESH"]
+    # glTF 导入器会给骨骼建一个 Icosphere 当显示形状（不在文件里），不算模型网格。
+    helper_objects = {pose_bone.custom_shape
+                      for arm in armatures for pose_bone in arm.pose.bones
+                      if pose_bone.custom_shape}
+    meshes = [o for o in bpy.data.objects if o.type == "MESH" and o not in helper_objects]
+    skinned = [m for m in meshes
+               if len(m.vertex_groups) > 0
+               and any(md.type == "ARMATURE" for md in m.modifiers)]
     return {
         "input": str(path),
         "has_skeleton": bool(armatures),
         "armatures": len(armatures),
         "bones": [len(a.data.bones) for a in armatures],
         "meshes": len(meshes),
+        "skinned_meshes": len(skinned),
         "primary_vertices": max((len(m.data.vertices) for m in meshes), default=0),
     }
 
@@ -123,7 +131,10 @@ def import_mesh(path: Path) -> list:
 
     # glTF 的网格挂在骨架下面，世界朝向是父级给的（alpaca 网格本地是 Y-up，
     # 靠父级旋成 Z-up）。先记住世界矩阵再断开父子，否则删掉骨架后网格会躺倒。
-    meshes = [o for o in bpy.data.objects if o.type == "MESH"]
+    helper_objects = {pose_bone.custom_shape
+                      for obj in bpy.data.objects if obj.type == "ARMATURE"
+                      for pose_bone in obj.pose.bones if pose_bone.custom_shape}
+    meshes = [o for o in bpy.data.objects if o.type == "MESH" and o not in helper_objects]
     for obj in meshes:
         world = obj.matrix_world.copy()
         obj.parent = None
@@ -144,8 +155,10 @@ def import_mesh(path: Path) -> list:
             keep.append(obj)
         else:
             dropped.append(obj)
+    dropped_names = []
     for obj in dropped:
         LOGGER.info("忽略道具网格 %s（%d 顶点）", obj.name, len(obj.data.vertices))
+        dropped_names.append(obj.name)
         bpy.data.objects.remove(obj, do_unlink=True)
 
     bpy.ops.object.select_all(action="DESELECT")
@@ -174,7 +187,7 @@ def import_mesh(path: Path) -> list:
     for group in list(mesh.vertex_groups):
         mesh.vertex_groups.remove(group)
     mesh.parent = None
-    return mesh
+    return mesh, dropped_names
 
 
 def measure(mesh) -> dict:
@@ -370,10 +383,12 @@ def detect_legs(coords, up: int, horizontal: tuple) -> dict:
         mid_f = float(np.median(centers[:, 0]))
         mid_l = float(np.median(centers[:, 1]))
         sign = front_sign(coords, up, fwd)
+        # 动物面朝 +fwd 时左侧 = 上(+Z) × 前(+fwd)：fwd=X,lat=Y 时左侧是 +lat；fwd=Y,lat=X 时是 -lat。
+        left_mult = sign if (fwd, lat) == (0, 1) else -sign
         named = {}
         for group, center in zip(groups, centers):
             front = (center[0] - mid_f) * sign >= 0
-            left = center[1] >= mid_l
+            left = (center[1] - mid_l) * left_mult >= 0
             name = ("left_" if left else "right_") + ("front" if front else "hind")
             if name in named:
                 continue
@@ -455,13 +470,15 @@ def quadrant_legs(coords, up: int, horizontal: tuple) -> dict:
     mid_f = float(np.median(feet[:, fwd]))
     mid_l = float(np.median(feet[:, lat]))
     sign = front_sign(coords, up, fwd)
+    left_mult = sign if (fwd, lat) == (0, 1) else -sign
     quadrants = {}
     for name, (f_front, l_left) in {
         "left_front": (True, True), "right_front": (True, False),
         "left_hind": (False, True), "right_hind": (False, False),
     }.items():
         mask = ((feet[:, fwd] >= mid_f) if (f_front == (sign > 0)) else (feet[:, fwd] < mid_f))
-        mask &= ((feet[:, lat] >= mid_l) if l_left else (feet[:, lat] < mid_l))
+        mask &= (((feet[:, lat] - mid_l) * left_mult >= 0) if l_left
+                 else ((feet[:, lat] - mid_l) * left_mult < 0))
         cluster = feet[mask]
         if len(cluster) < 4:
             continue
@@ -591,15 +608,18 @@ def build_armature(name: str, kind: str, box: dict, coords=None):
     center = (box["low"] + box["high"]) / 2.0
 
     def to_world(triple):
-        lateral, up, forward = triple   # 人形模板是 (横向, 高度, 前后)
         if kind == "humanoid":
+            lateral, up, forward = triple   # 人形模板是 (横向, 高度, 前后)
             return Vector((center[0] + lateral * height,
                            center[1] + forward * height,
                            box["low"][2] + up * height))
-        x = center[0] + (forward - 0.05) * length
-        y = center[1] + lateral * box["size"][1]
-        z = box["low"][2] + up * height
-        return Vector((x, y, z))
+        forward, up, lateral = triple       # 四足模板是 (前后, 高度, 横向)
+        values = [0.0, 0.0, box["low"][2] + up * height]
+        fwd_axis = int(box["axis"])
+        lat_axis = 1 - fwd_axis
+        values[fwd_axis] = center[fwd_axis] + (forward - 0.05) * length
+        values[lat_axis] = center[lat_axis] + lateral * box["size"][lat_axis]
+        return Vector(values)
 
     created = {}
     for bone_name, parent, head, tail in table:
@@ -790,7 +810,34 @@ def fallback_weights(mesh, arm) -> None:
     groups = {name: (mesh.vertex_groups.get(name) or mesh.vertex_groups.new(name=name))
               for name, *_rest in bones}
 
-    center_x = float(np.mean([head.x for _n, head, _t, *_rest in bones]))
+    # 左右轴从左右成对的骨头量出来（不假设世界 X）：四足的前向常沿 X，按 X 分左右会把
+    # 前后半身分到不同侧，右前腿会绑到左前骨上，而且拉伸闸门看不出来。
+    pair_heads: dict = {}
+    for name, head, _tail, kind, side, end in bones:
+        if side == 0:
+            continue
+        key = (kind, end, name.lower().replace("left", "").replace("right", ""))
+        pair_heads.setdefault(key, {})[side] = head
+    lateral_vectors = []
+    side_centers = []
+    for sides in pair_heads.values():
+        if 1 in sides and -1 in sides:
+            vector = sides[1] - sides[-1]
+            if vector.length > 1e-6:
+                lateral_vectors.append(vector.normalized())
+                side_centers.append((sides[1] + sides[-1]) * 0.5)
+    lateral_axis = Vector((0.0, 0.0, 0.0))
+    for vector in lateral_vectors:
+        lateral_axis += vector
+    if lateral_axis.length < 1e-6:
+        lateral_axis = Vector((1.0, 0.0, 0.0))
+    else:
+        lateral_axis.normalize()
+    if side_centers:
+        side_center = sum(side_centers, Vector((0.0, 0.0, 0.0))) / len(side_centers)
+    else:
+        side_center = sum((head for _n, head, _t, *_rest in bones),
+                          Vector((0.0, 0.0, 0.0))) / max(len(bones), 1)
     leg_heads = [head for _n, head, _t, kind, *_rest in bones if kind == "leg"]
     height = max(tail.z for _n, _h, tail, *_rest in bones) - min(head.z for _n, head, _t, *_rest in bones)
     hip_z = max((head.z for head in leg_heads), default=-1e9)
@@ -824,7 +871,7 @@ def fallback_weights(mesh, arm) -> None:
     weights_matrix = np.zeros((len(points), len(bones)), dtype=float)
     for index, raw_point in enumerate(points):
         point = Vector(raw_point.tolist())
-        side = 1 if point.x >= center_x else -1
+        side = 1 if (point - side_center).dot(lateral_axis) >= 0 else -1
         candidates = []
         for name, head, tail, kind, bone_side, bone_end in bones:
             if bone_side != 0 and bone_side != side:
@@ -956,7 +1003,7 @@ def main() -> int:
     name = args.name or source.stem
 
     LOGGER.info("导入 %s", source)
-    mesh = import_mesh(source)
+    mesh, dropped_meshes = import_mesh(source)
     box = measure(mesh)
     kind = args.kind
     if kind == "auto":
@@ -968,6 +1015,7 @@ def main() -> int:
     method = bind(mesh, arm)
     gates = weight_gates(mesh)
     gates.update(bend_gate(mesh, arm))
+    gates["dead_bones"] = sorted(name for name, count in gates["per_bone_vertices"].items() if count == 0)
 
     bpy.ops.object.select_all(action="DESELECT")
     mesh.select_set(True)
@@ -983,9 +1031,13 @@ def main() -> int:
         "vertices": len(mesh.data.vertices),
         "weight_method": method,
         "gates": gates,
+        "dropped_meshes": dropped_meshes,
         # 阈值按同一网格上参考绑定的实测校准（alpaca.glb 的 43 骨商用绑定：
         # 逐骨 30°，p99 2.27 / max 9.51）；我们要求至少不差于参考：p99≤1.30 / max≤3.50。
+        # 另外权重和偏差与「完全没分到顶点的死骨」也算闸门（此前只记数不拦）。
         "ok": bool(gates["unweighted"] == 0 and gates["over_four"] == 0
+                   and not gates["dead_bones"]
+                   and gates["sum_p99_deviation"] <= 1e-3
                    and gates["stretch_p99"] <= 1.30 and gates["stretch_max"] <= 3.50),
         "output": str(glb),
     }
@@ -994,7 +1046,7 @@ def main() -> int:
     LOGGER.info("写出 %s", glb)
     LOGGER.info("闸门：%s", json.dumps(gates, ensure_ascii=False))
     LOGGER.info("结论：%s", "通过" if report["ok"] else "未通过（建议外部工具）")
-    return 0
+    return 0 if report["ok"] else 1
 
 
 if __name__ == "__main__":

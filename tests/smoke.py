@@ -624,14 +624,20 @@ def test_hands_face_tools() -> None:
         box = hand_box(landmarks, 100, 100)
         check("hand_box: 方形像素框", abs((box[2] - box[0]) - (box[3] - box[1])) < 1e-3, str(np.round(box, 1)))
     try:
-        from face_capture import arkit_columns
+        from face_capture import MEDIAPIPE_ARKIT_NAMES, arkit_columns
     except Exception as exc:
         check("import face_capture", False, repr(exc)[:80])
     else:
         names = ["_neutral", "browDownLeft", "mouthSmileLeft"]
         data = np.array([[1.0, 0.2, 0.3]], dtype=np.float32)
         out_names, out_data = arkit_columns(names, data)
-        check("face_capture: 去掉 _neutral", out_names == ["browDownLeft", "mouthSmileLeft"] and out_data.shape == (1, 2))
+        smile_col = out_names.index("mouthSmileLeft") if "mouthSmileLeft" in out_names else -1
+        check("face_capture: 按 ARKit 名对齐 51 列", out_names == list(MEDIAPIPE_ARKIT_NAMES)
+              and out_data.shape == (1, 51) and abs(float(out_data[0, 0]) - 0.2) < 1e-6
+              and smile_col >= 0 and abs(float(out_data[0, smile_col]) - 0.3) < 1e-6)
+        fallback_names, fallback_data = arkit_columns([], np.zeros((2, 52), dtype=np.float32))
+        check("face_capture: 无脸时仍按 51 列 ARKit", len(fallback_names) == 51 and fallback_data.shape == (2, 51)
+              and "tongueOut" not in fallback_names)
     try:
         from action_schema import validate
     except Exception as exc:
@@ -643,6 +649,8 @@ def test_hands_face_tools() -> None:
         check("契约接受 hands/face 标记", not validate(marked), str(validate(marked))[:60])
         bad = dict(base, hands="hamer")
         check("契约拒绝非对象 hands", bool(validate(bad)), str(validate(bad))[:60])
+        empty_model = dict(base, hands={})
+        check("契约要求 hands/face 带 model", bool(validate(empty_model)), str(validate(empty_model))[:60])
 
 
 def test_auto_rig_tool() -> None:
